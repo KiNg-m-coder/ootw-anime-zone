@@ -43,6 +43,7 @@ type FriendSearchResult = {
   display_name: string;
   bio: string;
   avatar_url: string | null;
+  banner_url?: string | null;
 };
 
 type FriendRequest = {
@@ -51,6 +52,7 @@ type FriendRequest = {
   recipient_id: string;
   status: "pending" | "accepted" | "declined";
   created_at: string;
+  requester?: FriendSearchResult & { last_seen_at?: string | null };
 };
 
 type Friend = FriendSearchResult & {
@@ -387,30 +389,32 @@ function SyncedWatchPlayer({
 }
 
 function LeaderboardComingSoon() {
-  const [category, setCategory] = useState<"EXP" | "TIME" | "GOLD">("EXP");
-  const [remaining, setRemaining] = useState("");
-  useEffect(() => {
-    const update = () => {
-      const target = new Date("2026-12-01T00:00:00+02:00").getTime();
-      const diff = Math.max(0, target - Date.now());
-      const days = Math.floor(diff / 86400000);
-      const hours = Math.floor((diff % 86400000) / 3600000);
-      const minutes = Math.floor((diff % 3600000) / 60000);
-      const seconds = Math.floor((diff % 60000) / 1000);
-      setRemaining(diff <= 0 ? "We're live!" : `${days}d ${hours}h ${minutes}m ${seconds}s`);
-    };
-    update();
-    const timer = window.setInterval(update, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return <section className="relative z-10 mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-8 sm:py-9">
-    <div className="text-center"><p className="text-xs font-black tracking-[.35em] text-sky-300">ANIME ZONE · COMMUNITY RANKINGS</p><h1 className="mt-2 text-3xl font-black text-white sm:text-5xl">Leaderboard</h1><p className="mt-2 text-sm text-[#a5abc2]">Three podium places. Your next milestone starts here.</p></div>
-    <div className="mx-auto flex w-fit max-w-full flex-wrap justify-center gap-1 rounded-2xl border border-[#34394f] bg-[#171a27] p-1">{(["EXP", "TIME", "GOLD"] as const).map((item) => <button key={item} type="button" onClick={() => setCategory(item)} className={`rounded-xl px-5 py-2.5 text-xs font-black tracking-widest transition ${category === item ? "bg-sky-500 text-[#071525] shadow-lg" : "text-[#a5abc2] hover:bg-[#292e43]"}`}>{item}</button>)}</div>
-    <div className="grid grid-cols-3 items-end gap-2 sm:gap-5">
-      {[{ place: 2, label: "2ND", height: "min-h-44", color: "border-slate-400/40 from-slate-500/20", medal: "🥈" }, { place: 1, label: "1ST", height: "min-h-56", color: "border-amber-300/50 from-amber-400/20", medal: "👑" }, { place: 3, label: "3RD", height: "min-h-40", color: "border-orange-400/40 from-orange-500/20", medal: "🥉" }].map((slot) => <div key={slot.place} className={`flex flex-col items-center justify-end rounded-t-3xl border border-b-0 bg-gradient-to-b ${slot.color} to-[#111827] px-2 pt-5 text-center ${slot.height}`}><div className="mb-2 text-3xl sm:text-4xl">{slot.medal}</div><div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-white/20 bg-[#242b3c] text-lg font-black text-white">?</div><p className="mt-2 text-xs font-black text-white sm:text-sm">Awaiting champion</p><p className="mt-1 text-[10px] font-black tracking-widest text-sky-200">{slot.label}</p><p className="mt-2 text-[10px] text-[#a5abc2]">{category} · —</p></div>)}
+  const [category, setCategory] = useState<"EXP" | "GIFTER" | "TIME">("EXP");
+  return <section className="relative mx-auto flex min-h-[calc(100dvh-170px)] w-full max-w-6xl flex-col justify-center overflow-hidden px-4 py-10 sm:px-8">
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+      <div className="absolute left-1/2 top-1/2 h-[34rem] w-[34rem] -translate-x-1/2 -translate-y-1/2 rounded-full bg-sky-500/[0.08] blur-3xl" />
+      <div className="absolute inset-x-8 top-1/2 h-px bg-gradient-to-r from-transparent via-sky-400/40 to-transparent" />
+      <div className="absolute inset-y-12 left-1/2 w-px bg-gradient-to-b from-transparent via-sky-400/20 to-transparent" />
     </div>
-    <div className="rounded-2xl border border-sky-400/30 bg-[#101b2b] px-4 py-5 text-center shadow-[0_0_35px_rgba(28,142,255,0.14)] sm:px-8"><p className="text-xs font-black tracking-[.3em] text-sky-300">STARTING SOON</p><p className="mt-2 text-3xl font-black tabular-nums text-white sm:text-4xl">{remaining || "…"}</p><p className="mt-2 text-xs text-[#9cb8d2]">Countdown to 1 December 2026</p></div>
-    <div className="overflow-hidden rounded-2xl border border-[#34394f] bg-[#171a27]"><div className="flex items-center justify-between gap-3 border-b border-[#34394f] px-4 py-4"><div><h2 className="font-black text-white">The rest of the rankings</h2><p className="mt-1 text-xs text-[#929ab8]">Member standings will appear here when the leaderboard launches.</p></div><span className="rounded-lg bg-sky-500/10 px-3 py-2 text-[10px] font-black text-sky-200">{category}</span></div><div className="grid grid-cols-[56px_minmax(0,1fr)_90px] gap-3 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-[#737c9a]"><span>Place</span><span>Member</span><span className="text-right">{category}</span></div>{[4,5,6,7,8].map((place) => <div key={place} className="grid grid-cols-[56px_minmax(0,1fr)_90px] items-center gap-3 border-t border-[#34394f]/70 px-4 py-3 text-xs"><span className="font-black text-[#a5abc2]">#{place}</span><span className="truncate font-semibold text-white">Coming soon</span><span className="text-right font-bold text-sky-200">—</span></div>)}</div>
+    <div className="relative z-10 mx-auto w-full max-w-4xl text-center">
+      <p className="text-[10px] font-black tracking-[.42em] text-sky-300 sm:text-xs">ANIME ZONE · HUNTER ASSOCIATION</p>
+      <h1 className="mt-4 text-4xl font-black tracking-tight text-white sm:text-6xl">Hunter Rankings</h1>
+      <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-[#a5abc2] sm:text-base">The system is preparing to recognize the strongest hunters in Anime Zone.</p>
+      <div className="mx-auto mt-8 flex w-full max-w-md items-center justify-between rounded-2xl border border-sky-300/20 bg-[#171a27]/90 p-1.5 shadow-[0_0_45px_rgba(14,165,233,.12)]">
+        {(["EXP", "GIFTER", "TIME"] as const).map((item) => <button key={item} type="button" onClick={() => setCategory(item)} className={`flex-1 rounded-xl px-3 py-3 text-xs font-black tracking-[.18em] transition-all duration-300 ${category === item ? "bg-sky-400 text-[#071525] shadow-[0_0_24px_rgba(56,189,248,.45)]" : "text-[#9ca9c1] hover:bg-white/5 hover:text-white"}`}>{item}</button>)}
+      </div>
+      <div className="relative mx-auto mt-8 max-w-3xl overflow-hidden rounded-[2rem] border border-sky-300/25 bg-[linear-gradient(145deg,rgba(15,31,52,.98),rgba(12,17,31,.98))] px-5 py-14 shadow-[0_0_70px_rgba(14,165,233,.12)] sm:px-12 sm:py-20">
+        <div aria-hidden="true" className="absolute inset-0 opacity-30" style={{backgroundImage:"linear-gradient(rgba(56,189,248,.08) 1px,transparent 1px),linear-gradient(90deg,rgba(56,189,248,.08) 1px,transparent 1px)",backgroundSize:"32px 32px"}} />
+        <div className="relative">
+          <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-3xl border border-sky-300/40 bg-sky-400/10 text-4xl shadow-[0_0_35px_rgba(56,189,248,.2)]">⚔️</div>
+          <p className="mt-7 text-[10px] font-black tracking-[.45em] text-sky-300 sm:text-xs">SYSTEM NOTICE</p>
+          <h2 className="mt-3 text-3xl font-black uppercase tracking-[.08em] text-white sm:text-5xl">Coming Soon</h2>
+          <p className="mx-auto mt-4 max-w-lg text-sm leading-7 text-[#a5b8ce]">The {category} ranking gate has not opened yet. Hunter identities and standings will appear here when the leaderboard officially launches.</p>
+          <div className="mx-auto mt-8 flex max-w-xs items-center justify-center gap-3"><span className="h-px flex-1 bg-sky-300/30"/><span className="h-2 w-2 rotate-45 border border-sky-300 bg-sky-300/30"/><span className="h-px flex-1 bg-sky-300/30"/></div>
+          <p className="mt-5 text-[10px] font-bold tracking-[.3em] text-sky-200/70">HUNTER DATABASE · SEALED</p>
+        </div>
+      </div>
+    </div>
   </section>;
 }
 
@@ -555,7 +559,9 @@ export default function Home() {
   const [outgoingRequests, setOutgoingRequests] = useState<FriendRequest[]>([]);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [friendsLoading, setFriendsLoading] = useState(false);
-  const [chatSection, setChatSection] = useState<"friends" | "requests">("friends");
+  const [friendRequestsOpen, setFriendRequestsOpen] = useState(false);
+  const [chatMenuOpen, setChatMenuOpen] = useState(false);
+  const [unreadByFriend, setUnreadByFriend] = useState<Record<string, number>>({});
   const [selectedChatFriendId, setSelectedChatFriendId] = useState("");
   const [chatMessages, setChatMessages] = useState<DirectMessage[]>([]);
   const [chatDraft, setChatDraft] = useState("");
@@ -963,23 +969,30 @@ export default function Home() {
       if (requestsError) throw requestsError;
 
       const rows = (requestRows || []) as FriendRequest[];
-      setIncomingRequests(rows.filter((row) => row.status === "pending" && row.recipient_id === currentUserId));
       setOutgoingRequests(rows.filter((row) => row.status === "pending" && row.sender_id === currentUserId));
       const accepted = rows.filter((row) => row.status === "accepted");
       const friendIds = accepted.map((row) => row.sender_id === currentUserId ? row.recipient_id : row.sender_id);
-      if (friendIds.length === 0) {
+      const incomingRows = rows.filter((row) => row.status === "pending" && row.recipient_id === currentUserId);
+      const relatedIds = Array.from(new Set([...friendIds, ...incomingRows.map((row) => row.sender_id)]));
+      if (relatedIds.length === 0) {
+        setIncomingRequests(incomingRows);
         setFriends([]);
         return;
       }
 
       const [{ data: names, error: namesError }, { data: profiles, error: profilesError }] = await Promise.all([
-        supabase.from("anime_usernames").select("user_id, username").in("user_id", friendIds),
-        supabase.from("anime_profiles").select("user_id, display_name, bio, avatar_url, last_seen_at").in("user_id", friendIds),
+        supabase.from("anime_usernames").select("user_id, username").in("user_id", relatedIds),
+        supabase.from("anime_profiles").select("user_id, display_name, bio, avatar_url, banner_url, last_seen_at").in("user_id", relatedIds),
       ]);
       if (namesError) throw namesError;
       if (profilesError) throw profilesError;
       const nameRows = names || [];
       const profileRows = profiles || [];
+      setIncomingRequests(incomingRows.map((request) => {
+        const name = nameRows.find((item) => item.user_id === request.sender_id);
+        const person = profileRows.find((item) => item.user_id === request.sender_id);
+        return { ...request, requester: name ? { user_id: request.sender_id, username: name.username, display_name: person?.display_name || name.username, bio: person?.bio || "", avatar_url: person?.avatar_url || null, last_seen_at: person?.last_seen_at || null } : undefined };
+      }));
       const nextFriends: Friend[] = friendIds.flatMap((id) => {
         const name = nameRows.find((item) => item.user_id === id);
         if (!name) return [];
@@ -991,6 +1004,7 @@ export default function Home() {
           display_name: personProfile?.display_name || name.username,
           bio: personProfile?.bio || "",
           avatar_url: personProfile?.avatar_url || null,
+          banner_url: personProfile?.banner_url || null,
           request_id: relation?.id || "",
           last_seen_at: personProfile?.last_seen_at || null,
           is_online: Boolean(personProfile?.last_seen_at && Date.now() - new Date(personProfile.last_seen_at).getTime() < 90000),
@@ -999,7 +1013,10 @@ export default function Home() {
       setFriends(nextFriends);
     } catch (err) {
       console.error("Friend data loading error:", err);
-      setFriendError(err instanceof Error ? err.message : "Could not load friends.");
+      const message = err instanceof TypeError && /fetch/i.test(err.message)
+        ? "Could not reach Supabase while loading friends. Check the browser connection, NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY, and the Supabase project status."
+        : err instanceof Error ? err.message : "Could not load friends.";
+      setFriendError(message);
     } finally {
       setFriendsLoading(false);
     }
@@ -1035,7 +1052,13 @@ export default function Home() {
         const lastRead = readAt.get(message.sender_id);
         return lastRead === undefined || new Date(message.created_at).getTime() > lastRead;
       });
+      const grouped = unread.reduce<Record<string, number>>((counts, message) => {
+        counts[message.sender_id] = (counts[message.sender_id] || 0) + 1;
+        return counts;
+      }, {});
+      setUnreadByFriend(grouped);
       setUnreadMessageCount(unread.length);
+      setFriends((current) => current.map((friend) => ({ ...friend, unread_count: grouped[friend.user_id] || 0 })));
     } catch (err) {
       console.error("Unread chat count error:", err);
     }
@@ -1072,7 +1095,10 @@ export default function Home() {
       }
     } catch (err) {
       console.error("Chat load error:", err);
-      setChatError(err instanceof Error ? err.message : "Could not load this conversation.");
+      const message = err instanceof TypeError && /fetch/i.test(err.message)
+        ? "Could not reach Supabase while loading this conversation. Check your connection, the public Supabase URL/key in the deployment environment, and the Supabase project status."
+        : err instanceof Error ? err.message : "Could not load this conversation.";
+      setChatError(message);
     } finally {
       setChatLoading(false);
     }
@@ -1136,7 +1162,47 @@ if (insertedMessage?.id) {
 
   function openDirectMessage(friendId: string) {
     setSelectedChatFriendId(friendId);
+    setChatMenuOpen(false);
     void loadChatMessages(friendId, true);
+  }
+
+  async function removeChatFriend() {
+    if (!selectedChatFriend) return;
+    const confirmed = window.confirm(`Remove ${selectedChatFriend.username} from your friends? Your existing messages will not be deleted.`);
+    if (!confirmed) return;
+    setFriendActionLoading(selectedChatFriend.user_id);
+    setChatError("");
+    try {
+      const { error: removeError } = await supabase.from("anime_friend_requests").delete().eq("id", selectedChatFriend.request_id).eq("status", "accepted");
+      if (removeError) throw removeError;
+      setSelectedChatFriendId("");
+      setChatMessages([]);
+      await loadFriendData();
+    } catch (err) {
+      console.error("Remove friend error:", err);
+      setChatError(err instanceof Error ? err.message : "Could not remove this friend. Check the friendship table's delete policy.");
+    } finally {
+      setFriendActionLoading(null);
+      setChatMenuOpen(false);
+    }
+  }
+
+  function openFriendProfile(friend: Friend) {
+    setSelectedGlobalMember({ id: `profile-${friend.user_id}`, user_id: friend.user_id, username: friend.username, display_name: friend.display_name || friend.username, content: "", created_at: new Date().toISOString(), bio: friend.bio || "", avatar_url: friend.avatar_url, last_seen_at: friend.last_seen_at, banner_url: friend.banner_url || null });
+    setChatMenuOpen(false);
+  }
+
+  function getActivityLabel(lastSeenAt: string | null) {
+    if (!lastSeenAt) return "Activity unavailable";
+    const elapsed = Math.max(0, Date.now() - new Date(lastSeenAt).getTime());
+    if (elapsed < 90_000) return "Active now";
+    const minutes = Math.floor(elapsed / 60_000);
+    if (minutes < 60) return `Active ${minutes} min ago`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `Active ${hours} hr ago`;
+    const days = Math.floor(hours / 24);
+    if (days === 1) return "Active yesterday";
+    return `Active ${days} days ago`;
   }
 
   useEffect(() => {
@@ -2765,6 +2831,7 @@ if (insertedMessage?.id) {
       {theme === "snow-blue" && (tab === "chat" || tab === "global") && <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-40 overflow-hidden">{Array.from({ length: 42 }, (_, index) => <span key={index} className="az-snowflake" style={{ left: `${(index * 37) % 100}%`, fontSize: `${8 + (index % 5) * 3}px`, animationDuration: `${7 + (index % 9) * 1.35}s`, animationDelay: `${-((index * 1.7) % 18)}s`, opacity: 0.35 + (index % 5) * 0.12 }}>❄</span>)}</div>}
       <style>{`
         .az-theme-root { transition: background-color .2s ease, color .2s ease; }
+        @keyframes az-message-in { from { opacity:0; transform:translateY(5px) scale(.99); } to { opacity:1; transform:translateY(0) scale(1); } }
         @keyframes az-snow-fall { 0% { transform:translate3d(0,-8vh,0) rotate(0deg); opacity:0; } 10% { opacity:.85; } 90% { opacity:.75; } 100% { transform:translate3d(35px,108vh,0) rotate(360deg); opacity:0; } }
         .az-snowflake { position:fixed; top:-8vh; z-index:40; pointer-events:none; color:rgba(210,238,255,.9); text-shadow:0 0 8px rgba(125,211,252,.55); animation-name:az-snow-fall; animation-timing-function:linear; animation-iteration-count:infinite; user-select:none; }
         @media (prefers-reduced-motion: reduce) { .az-snowflake { animation:none; display:none; } }
@@ -2781,7 +2848,7 @@ if (insertedMessage?.id) {
         @media (max-width: 640px) { .az-theme-root { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); } }
       `}</style>
       <div className={`relative z-10 mx-auto ${tab === "chat" || tab === "global" || tab === "watch" ? "w-full max-w-none px-0" : "max-w-7xl px-6 sm:px-8"}`}>
-        {(tab === "lobby" || tab === "chat" || tab === "leaderboard") && <header className="flex items-center justify-between gap-4 py-5">
+        {(tab === "lobby" || tab === "leaderboard") && <header className="flex items-center justify-between gap-4 py-5">
           <div className="flex min-w-0 items-center gap-3">
             <button type="button" onClick={() => {
               setDisplayName(profile?.display_name || username); setBio(profile?.bio || "");
@@ -2871,86 +2938,57 @@ if (insertedMessage?.id) {
           </div>
         ) : tab === "chat" ? (
           <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 flex min-h-0 flex-col overflow-hidden bg-[#10121b] md:static md:mx-auto md:mb-6 md:h-[calc(100dvh-90px)] md:max-w-none md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-[#303449] bg-[#171a27] p-4 md:rounded-t-3xl">
-              <div className="flex items-center gap-3">
-                <img src="/az-logo.png" alt="Anime Zone" className="h-11 w-11 rounded-xl object-cover shadow-md" />
-                <div><h1 className="text-2xl font-black text-white">Anime Zone</h1><p className="text-xs text-[#a5abc2]">Friends & private messages</p></div>
-              </div>
+            {!selectedChatFriend && <header className="flex shrink-0 items-center justify-between gap-4 border-b border-[#303449] bg-[#171a27] px-4 py-4 sm:px-6 md:rounded-t-3xl">
+              <div className="min-w-0"><h1 className="text-2xl font-black text-white sm:text-3xl">Anime Zone</h1><p className="text-sm text-[#a5abc2]">Friends & private messages</p></div>
               <div className="flex items-center gap-2">
-                <button type="button" onClick={() => setChatSection("requests")} aria-label="Friend requests" title="Friend requests" className="relative flex h-11 w-11 items-center justify-center rounded-xl border border-[#414760] bg-[#252a3d] text-xl text-white">♧{incomingRequests.length > 0 && <span className="absolute -right-2 -top-2 rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-black text-white">{incomingRequests.length}+</span>}</button>
-                <button type="button" onClick={() => { setFriendSearchOpen(true); setFriendSearchTerm(""); setFriendSearchResults([]); setFriendError(""); }} aria-label="Search friends" title="Search friends" className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#414760] bg-[#252a3d] text-xl text-white">⌕</button>
+                <button type="button" onClick={() => setFriendRequestsOpen(true)} aria-label="Friend requests" title="Friend requests" className="relative flex h-11 w-11 items-center justify-center rounded-2xl border border-[#414760] bg-[#252a3d] text-xl text-white transition hover:border-violet-400">👤{incomingRequests.length > 0 && <span className="absolute -right-1.5 -top-1.5 min-w-5 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-black text-white">{incomingRequests.length > 99 ? "99+" : incomingRequests.length}</span>}</button>
+                <button type="button" onClick={() => { setFriendSearchOpen(true); setFriendSearchTerm(""); setFriendSearchResults([]); setFriendError(""); }} aria-label="Search people" title="Search people" className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[#414760] bg-[#252a3d] text-2xl text-white transition hover:border-violet-400">⌕</button>
               </div>
-            </div>
-
-            <div className="grid min-h-0 flex-1 gap-3 overflow-hidden p-2 sm:p-3 lg:grid-cols-[minmax(280px,360px)_1fr]">
-              <aside className={`${selectedChatFriendId ? "hidden lg:block" : "block"} overflow-hidden rounded-[1.8rem] border border-[#34384d] bg-[#171a27] shadow-lg`}>
-                <div className="border-b border-[#ebe8ff] p-5">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-xl font-black">People</h2>
-                    <button type="button" onClick={() => void loadFriendData()} disabled={friendsLoading} className="rounded-lg px-3 py-2 text-sm font-bold text-[#7561c8] hover:bg-[#f1f0ff]">{friendsLoading ? "…" : "↻"}</button>
-                  </div>
-                  <div className="mt-4 grid grid-cols-2 rounded-xl bg-[#f1f0ff] p-1">
-                    <button type="button" onClick={() => setChatSection("friends")} className={`rounded-lg px-3 py-3 text-sm font-black transition ${chatSection === "friends" ? "bg-white text-[#6555a5] shadow-sm" : "text-[#85809d]"}`}>Friends <span className="ml-1 text-xs">{friends.length}</span></button>
-                    <button type="button" onClick={() => setChatSection("requests")} className={`relative rounded-lg px-3 py-3 text-sm font-black transition ${chatSection === "requests" ? "bg-white text-[#6555a5] shadow-sm" : "text-[#85809d]"}`}>Requests {incomingRequests.length > 0 && <span className="ml-1 rounded-full bg-blue-600 px-2 py-0.5 text-[10px] text-white">{incomingRequests.length}+</span>}</button>
-                  </div>
-                </div>
-
-                <div className="max-h-[580px] space-y-1 overflow-y-auto p-3">
-                  {chatSection === "friends" ? (
-                    friendsLoading && friends.length === 0 ? <p className="p-5 text-sm text-[#85809d]">Loading friends…</p> :
-                    friends.length === 0 ? <div className="p-7 text-center"><p className="text-3xl">👥</p><p className="mt-3 font-bold">No friends yet</p><p className="mt-2 text-sm leading-6 text-[#85809d]">Add people from Anime Zone to start chatting.</p><button type="button" onClick={() => setFriendSearchOpen(true)} className="mt-4 rounded-xl bg-[#8b5cf6] px-4 py-2 text-sm font-bold text-white">Find friends</button></div> :
-                    friends.map((friend) => {
-                      const online = Boolean(friend.last_seen_at && Date.now() - new Date(friend.last_seen_at).getTime() < 90000);
-                      return <button type="button" key={friend.user_id} onClick={() => openDirectMessage(friend.user_id)} className={`flex w-full items-center gap-3 rounded-2xl p-3 text-left transition hover:bg-[#f4f2ff] ${selectedChatFriendId === friend.user_id ? "bg-[#eeeaff]" : ""}`}>
-                        <span className="relative h-12 w-12 shrink-0 overflow-hidden rounded-full bg-[#e9e7ff]">
-                          {friend.avatar_url ? <img src={friend.avatar_url} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center font-black text-[#7561c8]">{friend.display_name?.charAt(0) || "?"}</span>}
-                          <span className={`absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-white ${online ? "bg-emerald-500" : "bg-red-500"}`} />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className={`block truncate font-black ${online ? "text-emerald-600" : "text-red-600"}`}>{friend.display_name || friend.username}</span>
-                          <span className="mt-1 block truncate text-xs text-[#85809d]">{online ? "Online" : friend.last_seen_at ? `Last seen ${new Date(friend.last_seen_at).toLocaleString()}` : "Offline"}</span>
-                        </span>
-                        {friend.user_id === selectedChatFriendId && <span className="text-xs font-bold text-[#8b5cf6]">Open</span>}
-                      </button>;
-                    })
-                  ) : (
-                    incomingRequests.length === 0 ? <p className="p-7 text-center text-sm text-[#85809d]">No pending friend requests.</p> :
-                    incomingRequests.map((request) => <div key={request.id} className="flex items-center gap-3 rounded-2xl p-3 hover:bg-[#f8f7ff]">
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#e9e7ff] text-lg">👤</span>
-                      <span className="min-w-0 flex-1"><span className="block font-bold">Anime Zone member</span><span className="text-xs text-[#85809d]">Wants to be your friend</span></span>
-                      <button type="button" title="Accept request" onClick={() => void respondToFriendRequest(request.id, "accepted")} disabled={friendActionLoading === request.id} className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-100 font-black text-emerald-700 hover:bg-emerald-200">✓</button>
-                      <button type="button" title="Decline request" onClick={() => void respondToFriendRequest(request.id, "declined")} disabled={friendActionLoading === request.id} className="flex h-9 w-9 items-center justify-center rounded-full bg-rose-100 font-black text-rose-700 hover:bg-rose-200">✕</button>
-                    </div>)
-                  )}
+            </header>}
+            <div className="grid min-h-0 flex-1 gap-3 overflow-hidden p-2 sm:p-3 lg:grid-cols-[minmax(290px,370px)_minmax(0,1fr)]">
+              <aside className={`${selectedChatFriendId ? "hidden lg:flex" : "flex"} min-h-0 flex-col overflow-hidden rounded-[1.6rem] border border-[#34384d] bg-[#171a27] shadow-lg`}>
+                <div className="flex shrink-0 items-center justify-between border-b border-[#303449] px-5 py-5"><div><h2 className="text-xl font-black text-white">People</h2><p className="mt-1 text-xs text-[#929bb8]">{friends.length} friends</p></div><button type="button" onClick={() => { void loadFriendData(); void loadUnreadMessages(); }} disabled={friendsLoading} aria-label="Refresh friends" className="rounded-xl border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm font-bold text-[#c5b9ff]">{friendsLoading ? "…" : "↻"}</button></div>
+                <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-3">
+                  {friendsLoading && friends.length === 0 ? <p className="p-5 text-sm text-[#858da8]">Loading friends…</p> : friends.length === 0 ? <div className="p-7 text-center"><p className="text-3xl">👥</p><p className="mt-3 font-bold text-white">No friends yet</p><p className="mt-2 text-sm leading-6 text-[#858da8]">Find people in Anime Zone to start chatting.</p><button type="button" onClick={() => setFriendSearchOpen(true)} className="mt-4 rounded-xl bg-[#8055d6] px-4 py-2 text-sm font-bold text-white">Find friends</button></div> : friends.map((friend) => {
+                    const unread = unreadByFriend[friend.user_id] || friend.unread_count || 0;
+                    const online = Boolean(friend.last_seen_at && Date.now() - new Date(friend.last_seen_at).getTime() < 90_000);
+                    return <button type="button" key={friend.user_id} onClick={() => openDirectMessage(friend.user_id)} className={`flex w-full items-center gap-3 rounded-2xl p-3 text-left transition hover:bg-[#252a3d] ${selectedChatFriendId === friend.user_id ? "bg-[#292b46] ring-1 ring-violet-400/30" : ""}`}>
+                      <span className="relative h-14 w-14 shrink-0 overflow-visible rounded-full bg-[#252a3d] ring-1 ring-white/10">{friend.avatar_url ? <img src={friend.avatar_url} alt="" className="h-full w-full rounded-full object-cover" /> : <span className="flex h-full w-full items-center justify-center rounded-full text-lg font-black text-[#b9a9ff]">{friend.display_name?.charAt(0)?.toUpperCase() || "?"}</span>}
+                        <span className={`absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-[3px] border-[#171a27] ${online ? "bg-emerald-400" : "bg-slate-500"}`} />
+                        {unread > 0 && <span className="absolute -right-2 -top-2 flex h-6 min-w-6 items-center justify-center rounded-full border-2 border-[#171a27] bg-rose-600 px-1.5 text-[10px] font-black text-white shadow-lg">{unread > 4 ? "+4" : unread}</span>}
+                      </span>
+                      <span className="min-w-0 flex-1"><span className="block truncate font-bold text-white">{friend.display_name || friend.username}</span><span className="mt-1 block truncate text-xs text-[#929bb8]">{unread > 0 ? `${unread > 4 ? "+4" : unread} new message${unread === 1 ? "" : "s"}` : getActivityLabel(friend.last_seen_at)}</span></span>
+                      {unread > 0 && <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" />}
+                    </button>;
+                  })}
                 </div>
               </aside>
-
-              <section className={`${selectedChatFriendId ? "flex" : "hidden lg:flex"} min-h-[min(680px,calc(100dvh-190px))] min-w-0 flex-col overflow-hidden rounded-[1.8rem] border border-[#34384d] bg-[#171a27] shadow-lg`}>
+              <section className={`${selectedChatFriendId ? "flex" : "hidden lg:flex"} relative min-h-0 min-w-0 flex-col overflow-hidden rounded-[1.6rem] border border-[#34384d] bg-[#171a27] shadow-lg`}>
                 {selectedChatFriend ? <>
-                  <header className="flex items-center gap-3 border-b border-[#303449] px-3 py-4 sm:px-7"><button type="button" onClick={() => setSelectedChatFriendId("")} className="rounded-lg bg-[#252a3d] px-3 py-2 text-sm font-bold text-white lg:hidden">← Back</button>
-                    <span className="relative h-11 w-11 shrink-0 overflow-hidden rounded-full bg-[#e9e7ff]">
-                      {selectedChatFriend.avatar_url ? <img src={selectedChatFriend.avatar_url} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center font-black text-[#7561c8]">{selectedChatFriend.display_name?.charAt(0) || "?"}</span>}
-                      <span className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white ${selectedChatFriend.last_seen_at && Date.now() - new Date(selectedChatFriend.last_seen_at).getTime() < 90000 ? "bg-emerald-500" : "bg-red-500"}`} />
-                    </span>
-                    <div className="min-w-0"><h2 className="truncate font-black">{selectedChatFriend.display_name || selectedChatFriend.username}</h2><p className="text-xs text-[#85809d]">{selectedChatFriend.last_seen_at && Date.now() - new Date(selectedChatFriend.last_seen_at).getTime() < 90000 ? "Online" : "Last seen " + (selectedChatFriend.last_seen_at ? new Date(selectedChatFriend.last_seen_at).toLocaleString() : "unknown")}</p></div>
-                    <span className="ml-auto rounded-full bg-[#f1f0ff] px-3 py-1 text-xs font-bold text-[#7561c8]">Anime Zone DM</span>
+                  <header className="relative z-20 flex shrink-0 items-center gap-3 border-b border-[#303449] bg-[#171a27] px-3 py-3 sm:px-5">
+                    <button type="button" onClick={() => { setSelectedChatFriendId(""); setChatMenuOpen(false); }} aria-label="Back to friends" className="rounded-xl bg-[#252a3d] px-3 py-2 text-sm font-bold text-white lg:hidden">←</button>
+                    <button type="button" onClick={() => openFriendProfile(selectedChatFriend)} className="relative h-11 w-11 shrink-0 overflow-hidden rounded-full bg-[#252a3d] ring-1 ring-white/10">{selectedChatFriend.avatar_url ? <img src={selectedChatFriend.avatar_url} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center font-black text-[#b9a9ff]">{selectedChatFriend.display_name?.charAt(0)?.toUpperCase() || "?"}</span>}<span className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[#171a27] ${selectedChatFriend.last_seen_at && Date.now() - new Date(selectedChatFriend.last_seen_at).getTime() < 90_000 ? "bg-emerald-400" : "bg-slate-500"}`} /></button>
+                    <button type="button" onClick={() => openFriendProfile(selectedChatFriend)} className="min-w-0 flex-1 text-left"><span className="block truncate font-black text-white">{selectedChatFriend.display_name || selectedChatFriend.username}</span><span className="block truncate text-xs text-[#929bb8]">@{selectedChatFriend.username} · {getActivityLabel(selectedChatFriend.last_seen_at)}</span></button>
+                    <div className="relative"><button type="button" onClick={() => setChatMenuOpen((open) => !open)} aria-label="Conversation options" className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#414760] bg-[#252a3d] text-xl text-white">⋮</button>
+                      {chatMenuOpen && <div className="absolute right-0 top-12 z-50 w-48 overflow-hidden rounded-xl border border-[#414760] bg-[#202437] p-1 shadow-2xl"><button type="button" onClick={() => openFriendProfile(selectedChatFriend)} className="w-full rounded-lg px-3 py-3 text-left text-sm font-semibold text-white hover:bg-[#343953]">View Profile</button><button type="button" onClick={() => void removeChatFriend()} disabled={friendActionLoading === selectedChatFriend.user_id} className="w-full rounded-lg px-3 py-3 text-left text-sm font-semibold text-rose-300 hover:bg-rose-500/10">{friendActionLoading === selectedChatFriend.user_id ? "Removing…" : "Remove Friend"}</button></div>}
+                    </div>
                   </header>
-                  <div ref={chatScrollRef} className="flex-1 space-y-4 overflow-y-auto bg-[#10121b] p-4 text-white sm:p-8">
-                    <div className="mx-auto mb-8 max-w-sm text-center"><img src="/az-logo.png" alt="Anime Zone" className="mx-auto h-14 w-14 rounded-2xl object-cover" /><p className="mt-3 font-black">Anime Zone</p><p className="mt-1 text-xs text-[#85809d]">This is the beginning of your conversation with {selectedChatFriend.display_name || selectedChatFriend.username}.</p></div>
-                    {chatLoading && chatMessages.length === 0 ? <p className="text-center text-sm text-[#85809d]">Loading messages…</p> : chatMessages.map((message) => {
+                  <div ref={chatScrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-[#10121b] p-4 text-white sm:p-6">
+                    {chatMessages.length === 0 && !chatLoading && <div className="mx-auto mb-8 max-w-sm text-center"><div className="mx-auto flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border border-violet-300/30 bg-[#252a3d] text-2xl font-black text-[#b9a9ff]">{selectedChatFriend.avatar_url ? <img src={selectedChatFriend.avatar_url} alt="" className="h-full w-full object-cover" /> : (selectedChatFriend.display_name || selectedChatFriend.username).charAt(0).toUpperCase()}</div><p className="mt-3 font-black text-white">{selectedChatFriend.display_name || selectedChatFriend.username}</p><p className="mt-1 text-xs text-[#858da8]">This is the beginning of your conversation with @{selectedChatFriend.username}.</p></div>}
+                    {chatLoading && chatMessages.length === 0 ? <p className="text-center text-sm text-[#858da8]">Loading messages…</p> : chatMessages.map((message) => {
                       const mine = message.sender_id !== selectedChatFriend.user_id;
-                      return <div key={message.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}><div className={`max-w-[82%] rounded-3xl px-4 py-3 shadow-sm sm:max-w-[70%] ${mine ? "rounded-br-md bg-[#7954d8] text-white" : "rounded-bl-md bg-[#f0efff] text-[#30284e]"}`}><>{getStickerUrl(message.content) ? <img src={getStickerUrl(message.content) || ""} alt="Sticker" className="max-h-48 max-w-full rounded-xl object-contain" /> : <p className="whitespace-pre-wrap break-words text-sm leading-6">{message.content}</p>}</><p className={`mt-1 text-right text-[10px] ${mine ? "text-white/70" : "text-[#85809d]"}`}>{new Date(message.created_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</p></div></div>;
+                      return <div key={message.id} className={`flex animate-[az-message-in_.18s_ease-out] ${mine ? "justify-end" : "justify-start"}`}><div className={`max-w-[86%] break-words rounded-3xl px-4 py-3 shadow-sm sm:max-w-[72%] ${mine ? "rounded-br-md bg-[#7954d8] text-white" : "rounded-bl-md border border-[#34394f] bg-[#202437] text-white"}`}>{getStickerUrl(message.content) ? <img src={getStickerUrl(message.content) || ""} alt="Sticker" className="max-h-48 max-w-full rounded-xl object-contain" /> : <p className="whitespace-pre-wrap break-words text-sm leading-6">{message.content}</p>}<p className={`mt-1 text-right text-[10px] ${mine ? "text-white/70" : "text-[#929bb8]"}`}>{new Date(message.created_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</p></div></div>;
                     })}
                   </div>
-                  {chatError && <p role="alert" className="px-5 py-2 text-sm text-red-600">{chatError}</p>}
-                  <form onSubmit={sendChatMessage} className="flex items-center gap-2 border-t border-[#303449] bg-[#171a27] p-3 sm:gap-3 sm:p-5">
-                    <button type="button" title="Open sticker picker" onClick={() => setStickerPickerTarget((target) => target === "dm" ? null : "dm")} className="rounded-full border border-[#ddd7ff] bg-[#f8f7ff] px-3 py-3 text-xl">☻</button><input value={chatDraft} onChange={(event) => setChatDraft(event.target.value)} maxLength={2000} placeholder="Message…" className="min-w-0 flex-1 rounded-full border border-[#414760] bg-[#22263a] px-5 py-4 text-sm text-white outline-none placeholder:text-[#85809d] focus:border-[#9b83ef]" />
-                    <button type="submit" disabled={!chatDraft.trim() || chatSending} className="rounded-full bg-[#8b5cf6] px-6 py-4 text-sm font-black text-white transition hover:bg-[#7c3aed] disabled:opacity-50">{chatSending ? "Sending…" : "Send"}</button>
+                  {chatError && <p role="alert" className="shrink-0 border-t border-rose-500/20 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">{chatError}</p>}
+                  <form onSubmit={sendChatMessage} className="flex shrink-0 items-center gap-2 border-t border-[#303449] bg-[#171a27] px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:gap-3 sm:p-4">
+                    <button type="button" title="Open sticker picker" onClick={() => setStickerPickerTarget((target) => target === "dm" ? null : "dm")} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#414760] bg-[#22263a] text-xl text-white">☻</button>
+                    <input value={chatDraft} onChange={(event) => setChatDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (chatDraft.trim() && !chatSending) event.currentTarget.form?.requestSubmit(); } }} maxLength={2000} placeholder="Message…" autoComplete="off" className="h-12 min-w-0 flex-1 rounded-full border border-[#414760] bg-[#22263a] px-4 text-base text-white outline-none placeholder:text-[#858da8] focus:border-[#9b83ef]" />
+                    <button type="submit" disabled={!chatDraft.trim() || chatSending} className="h-12 shrink-0 rounded-full bg-[#8055d6] px-5 text-sm font-black text-white transition hover:bg-[#7045c5] disabled:opacity-50">{chatSending ? "…" : "Send"}</button>
                   </form>
-                </> : <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center"><img src="/az-logo.png" alt="Anime Zone Chat" className="h-20 w-20 rounded-3xl object-cover shadow-md" /><h2 className="mt-5 text-2xl font-black">Your Anime Zone chats</h2><p className="mt-2 max-w-sm text-sm leading-7 text-[#85809d]">Choose a friend from the list to open your private conversation. Your messages will appear here.</p></div>}
+                </> : <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center"><div className="flex h-20 w-20 items-center justify-center rounded-3xl border border-violet-300/20 bg-[#252a3d] text-4xl">💬</div><h2 className="mt-5 text-2xl font-black text-white">Your messages</h2><p className="mt-2 max-w-sm text-sm leading-7 text-[#858da8]">Choose a friend to open your private conversation.</p></div>}
               </section>
             </div>
-            {friendError && <p role="alert" className="rounded-xl bg-red-500/10 px-4 py-3 text-sm text-red-600">{friendError}</p>}
           </section>
         ) : tab === "global" ? (
           <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 flex min-h-0 flex-col bg-[#10121b] md:static md:mx-auto md:mb-6 md:h-[calc(100dvh-90px)] md:max-w-none md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
@@ -3045,6 +3083,15 @@ if (insertedMessage?.id) {
               <p className="mt-3 text-xs text-[#929bb8]">{formatLastSeen(selectedGlobalMember.last_seen_at || null)}</p>
               {selectedGlobalMember.user_id !== profile?.user_id && (() => { const alreadyFriend = friends.some((friend) => friend.user_id === selectedGlobalMember.user_id); const requestPending = outgoingRequests.some((request) => request.recipient_id === selectedGlobalMember.user_id && request.status === "pending"); const incomingPending = incomingRequests.some((request) => request.sender_id === selectedGlobalMember.user_id && request.status === "pending"); return alreadyFriend ? <div className="mt-5 w-full rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-center text-sm font-black text-emerald-300">✓ Friends</div> : requestPending ? <div className="mt-5 w-full rounded-xl border border-sky-400/40 bg-sky-400/10 px-4 py-3 text-center text-sm font-black text-sky-200">✓ Request Sent</div> : incomingPending ? <button type="button" onClick={() => { const request = incomingRequests.find((item) => item.sender_id === selectedGlobalMember.user_id); if (request) void respondToFriendRequest(request.id, "accepted"); setSelectedGlobalMember(null); }} className="mt-5 w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white">Accept Friend Request</button> : <button type="button" onClick={() => void sendFriendRequest(selectedGlobalMember.user_id)} disabled={friendActionLoading === selectedGlobalMember.user_id} className="mt-5 w-full rounded-xl bg-[#7564d8] px-4 py-3 text-sm font-black text-white disabled:opacity-50">{friendActionLoading === selectedGlobalMember.user_id ? "Sending…" : "＋ Add friend"}</button>; })()}
             </div>
+          </section>
+        </div>
+      )}
+
+      {friendRequestsOpen && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 px-4 py-6 backdrop-blur-sm" onClick={() => setFriendRequestsOpen(false)}>
+          <section role="dialog" aria-modal="true" aria-labelledby="friend-requests-title" className="max-h-[82dvh] w-full max-w-md overflow-hidden rounded-3xl border border-[#414760] bg-[#171a27] text-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <header className="flex items-center justify-between border-b border-[#303449] px-5 py-4"><div><h2 id="friend-requests-title" className="text-xl font-black">Friend requests</h2><p className="mt-1 text-xs text-[#929bb8]">{incomingRequests.length} pending</p></div><button type="button" onClick={() => setFriendRequestsOpen(false)} aria-label="Close friend requests" className="rounded-xl bg-[#252a3d] px-3 py-2 text-white">✕</button></header>
+            <div className="max-h-[65dvh] space-y-2 overflow-y-auto p-3">{incomingRequests.length === 0 ? <p className="px-5 py-10 text-center text-sm text-[#929bb8]">No pending friend requests.</p> : incomingRequests.map((request) => <div key={request.id} className="flex items-center gap-3 rounded-2xl border border-[#34394f] bg-[#202437] p-3"><span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#30364c] text-lg font-black text-[#c5b9ff]">{request.requester?.avatar_url ? <img src={request.requester.avatar_url} alt="" className="h-full w-full object-cover" /> : (request.requester?.display_name || request.requester?.username || "?").charAt(0).toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block truncate font-bold">{request.requester?.display_name || request.requester?.username || "Anime Zone member"}</span><span className="block truncate text-xs text-[#929bb8]">@{request.requester?.username || "member"}</span></span><button type="button" onClick={() => void respondToFriendRequest(request.id, "accepted")} disabled={friendActionLoading === request.id} className="rounded-xl bg-emerald-600 px-3 py-2 text-xs font-black text-white disabled:opacity-50">Accept</button><button type="button" onClick={() => void respondToFriendRequest(request.id, "declined")} disabled={friendActionLoading === request.id} className="rounded-xl bg-rose-600/15 px-3 py-2 text-xs font-black text-rose-300 disabled:opacity-50">Decline</button></div>)}</div>
           </section>
         </div>
       )}
@@ -3376,7 +3423,6 @@ if (insertedMessage?.id) {
             }`}
           >
             <span className="relative text-xl">💬
-              {incomingRequests.length > 0 && <span className="absolute -right-4 -top-3 min-w-5 rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-black leading-4 text-white">{incomingRequests.length}</span>}
               {unreadMessageCount > 0 && <span className="absolute -bottom-3 -right-4 min-w-5 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-black leading-4 text-white">{unreadMessageCount}</span>}
             </span>
             Chat
