@@ -388,32 +388,85 @@ function SyncedWatchPlayer({
   </div>;
 }
 
-function LeaderboardComingSoon() {
-  const [category, setCategory] = useState<"EXP" | "GIFTER" | "TIME">("EXP");
-  return <section className="relative mx-auto flex min-h-[calc(100dvh-170px)] w-full max-w-6xl flex-col justify-center overflow-hidden px-4 py-10 sm:px-8">
+const ANIME_ZONE_EVENT_END = Date.parse("2026-12-01T00:00:00+02:00");
+
+function useMidnightCountdown() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const remaining = Math.max(0, ANIME_ZONE_EVENT_END - now);
+  return {
+    remaining,
+    ended: now >= ANIME_ZONE_EVENT_END,
+    hours: Math.floor(remaining / 3_600_000),
+    minutes: Math.floor((remaining % 3_600_000) / 60_000),
+    seconds: Math.floor((remaining % 60_000) / 1000),
+  };
+}
+
+function EventLobby() {
+  const countdown = useMidnightCountdown();
+  const [revealedLines, setRevealedLines] = useState(0);
+  const shadowLines = [
+    "The system has been watching.",
+    "The shadows are gathering.",
+    "A new power is about to awaken.",
+    "ARISE, SHADOW MONARCH.",
+  ];
+  useEffect(() => {
+    if (countdown.ended) return;
+    const timer = window.setInterval(() => setRevealedLines((value) => Math.min(shadowLines.length, value + 1)), 18_000);
+    return () => window.clearInterval(timer);
+  }, [countdown.ended]);
+
+  return <section className="relative isolate flex min-h-[calc(100dvh-150px)] w-full flex-col items-center justify-center overflow-hidden bg-black px-5 py-12 text-center text-white">
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-      <div className="absolute left-1/2 top-1/2 h-[34rem] w-[34rem] -translate-x-1/2 -translate-y-1/2 rounded-full bg-sky-500/[0.08] blur-3xl" />
-      <div className="absolute inset-x-8 top-1/2 h-px bg-gradient-to-r from-transparent via-sky-400/40 to-transparent" />
-      <div className="absolute inset-y-12 left-1/2 w-px bg-gradient-to-b from-transparent via-sky-400/20 to-transparent" />
+      <div className="absolute left-1/2 top-[42%] h-[28rem] w-[28rem] -translate-x-1/2 -translate-y-1/2 rounded-full bg-violet-950/25 blur-[110px]" />
+      <div className="absolute inset-x-0 bottom-0 h-64 bg-gradient-to-t from-violet-950/10 to-transparent" />
+      <div className="absolute left-[12%] top-[18%] h-1 w-1 animate-pulse rounded-full bg-violet-300/70 shadow-[0_0_18px_5px_rgba(167,139,250,.35)]" />
+      <div className="absolute right-[16%] top-[30%] h-1 w-1 animate-pulse rounded-full bg-violet-200/60 shadow-[0_0_18px_5px_rgba(167,139,250,.3)]" />
     </div>
-    <div className="relative z-10 mx-auto w-full max-w-4xl text-center">
-      <p className="text-[10px] font-black tracking-[.42em] text-sky-300 sm:text-xs">ANIME ZONE · HUNTER ASSOCIATION</p>
-      <h1 className="mt-4 text-4xl font-black tracking-tight text-white sm:text-6xl">Hunter Rankings</h1>
-      <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-[#a5abc2] sm:text-base">The system is preparing to recognize the strongest hunters in Anime Zone.</p>
-      <div className="mx-auto mt-8 flex w-full max-w-md items-center justify-between rounded-2xl border border-sky-300/20 bg-[#171a27]/90 p-1.5 shadow-[0_0_45px_rgba(14,165,233,.12)]">
-        {(["EXP", "GIFTER", "TIME"] as const).map((item) => <button key={item} type="button" onClick={() => setCategory(item)} className={`flex-1 rounded-xl px-3 py-3 text-xs font-black tracking-[.18em] transition-all duration-300 ${category === item ? "bg-sky-400 text-[#071525] shadow-[0_0_24px_rgba(56,189,248,.45)]" : "text-[#9ca9c1] hover:bg-white/5 hover:text-white"}`}>{item}</button>)}
-      </div>
-      <div className="relative mx-auto mt-8 max-w-3xl overflow-hidden rounded-[2rem] border border-sky-300/25 bg-[linear-gradient(145deg,rgba(15,31,52,.98),rgba(12,17,31,.98))] px-5 py-14 shadow-[0_0_70px_rgba(14,165,233,.12)] sm:px-12 sm:py-20">
-        <div aria-hidden="true" className="absolute inset-0 opacity-30" style={{backgroundImage:"linear-gradient(rgba(56,189,248,.08) 1px,transparent 1px),linear-gradient(90deg,rgba(56,189,248,.08) 1px,transparent 1px)",backgroundSize:"32px 32px"}} />
-        <div className="relative">
-          <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-3xl border border-sky-300/40 bg-sky-400/10 text-4xl shadow-[0_0_35px_rgba(56,189,248,.2)]">⚔️</div>
-          <p className="mt-7 text-[10px] font-black tracking-[.45em] text-sky-300 sm:text-xs">SYSTEM NOTICE</p>
-          <h2 className="mt-3 text-3xl font-black uppercase tracking-[.08em] text-white sm:text-5xl">Coming Soon</h2>
-          <p className="mx-auto mt-4 max-w-lg text-sm leading-7 text-[#a5b8ce]">The {category} ranking gate has not opened yet. Hunter identities and standings will appear here when the leaderboard officially launches.</p>
-          <div className="mx-auto mt-8 flex max-w-xs items-center justify-center gap-3"><span className="h-px flex-1 bg-sky-300/30"/><span className="h-2 w-2 rotate-45 border border-sky-300 bg-sky-300/30"/><span className="h-px flex-1 bg-sky-300/30"/></div>
-          <p className="mt-5 text-[10px] font-bold tracking-[.3em] text-sky-200/70">HUNTER DATABASE · SEALED</p>
+    <div className="relative z-10 mx-auto w-full max-w-3xl">
+      <p className="text-[10px] font-black uppercase tracking-[.55em] text-violet-300/70">ANIME ZONE · SYSTEM EVENT</p>
+      {!countdown.ended ? <>
+        <p className="mt-10 text-xs font-bold uppercase tracking-[.38em] text-white/45">The next era begins at midnight</p>
+        <h1 className="mt-4 text-4xl font-black tracking-tight text-white sm:text-6xl">15 VOTES FOR <span className="block bg-gradient-to-r from-violet-200 via-fuchsia-300 to-violet-500 bg-clip-text text-transparent">SOLO LEVELING</span></h1>
+        <div className="mx-auto mt-9 grid max-w-md grid-cols-3 gap-3">
+          {[{label:"HOURS",value:String(countdown.hours).padStart(2,"0")},{label:"MINUTES",value:String(countdown.minutes).padStart(2,"0")},{label:"SECONDS",value:String(countdown.seconds).padStart(2,"0")}].map((unit) => <div key={unit.label} className="rounded-2xl border border-violet-300/15 bg-white/[.035] px-3 py-5 shadow-[0_0_35px_rgba(109,40,217,.08)]"><p className="text-3xl font-black tabular-nums text-white sm:text-4xl">{unit.value}</p><p className="mt-2 text-[9px] font-black tracking-[.28em] text-violet-200/50">{unit.label}</p></div>)}
         </div>
-      </div>
+        <div className="mx-auto mt-12 min-h-36 max-w-xl space-y-3">
+          {shadowLines.slice(0, revealedLines).map((line, index) => <p key={line} className={`animate-[az-message-in_.8s_ease-out_both] text-sm font-semibold tracking-[.16em] sm:text-base ${index === 3 ? "text-lg font-black text-violet-200 drop-shadow-[0_0_16px_rgba(167,139,250,.7)]" : "text-white/45"}`} style={{animationDelay:`${index * 120}ms`}}>{line}</p>)}
+        </div>
+        <p className="mt-8 text-[9px] font-bold tracking-[.45em] text-white/20">WAIT FOR THE SYSTEM</p>
+      </> : <div className="animate-[az-message-in_.9s_ease-out_both]">
+        <p className="mt-10 text-xs font-black tracking-[.5em] text-violet-300">SYSTEM UPDATE UNLOCKED</p>
+        <h1 className="mt-5 text-6xl font-black tracking-tight text-white sm:text-8xl">UPD <span className="text-violet-300">2</span></h1>
+        <p className="mt-5 text-lg font-black uppercase tracking-[.22em] text-violet-100 sm:text-2xl">The Shadow Monarch</p>
+        <p className="mx-auto mt-8 max-w-lg text-sm leading-7 text-white/55">The countdown is over. The next chapter of Anime Zone begins now.</p>
+        <div className="mx-auto mt-10 h-px max-w-xs bg-gradient-to-r from-transparent via-violet-300/70 to-transparent" />
+        <p className="mt-8 text-xs font-black tracking-[.4em] text-violet-200/75">ARISE.</p>
+      </div>}
+    </div>
+  </section>;
+}
+
+function LeaderboardComingSoon() {
+  const countdown = useMidnightCountdown();
+  return <section className="relative mx-auto flex min-h-[calc(100dvh-170px)] w-full max-w-6xl flex-col justify-center overflow-hidden bg-[#09090d] px-4 py-10 text-center text-white sm:px-8">
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_45%,rgba(109,40,217,.17),transparent_58%)]" />
+    <div className="relative z-10 mx-auto w-full max-w-3xl">
+      <p className="text-[10px] font-black tracking-[.45em] text-violet-300/70">ANIME ZONE · HUNTER ASSOCIATION</p>
+      {!countdown.ended ? <>
+        <h1 className="mt-5 text-4xl font-black sm:text-6xl">Your rank is being prepared.</h1>
+        <p className="mt-4 text-sm text-white/45">You will be ranked in</p>
+        <div className="mx-auto mt-8 flex max-w-md items-center justify-center gap-3 rounded-3xl border border-violet-300/20 bg-white/[.035] px-5 py-8 shadow-[0_0_55px_rgba(109,40,217,.1)]">
+          <div><p className="text-4xl font-black tabular-nums sm:text-6xl">{String(countdown.hours).padStart(2,"0")}</p><p className="mt-2 text-[9px] font-black tracking-[.3em] text-violet-200/50">HOURS</p></div><span className="pb-5 text-3xl text-violet-300/50">:</span>
+          <div><p className="text-4xl font-black tabular-nums sm:text-6xl">{String(countdown.minutes).padStart(2,"0")}</p><p className="mt-2 text-[9px] font-black tracking-[.3em] text-violet-200/50">MINUTES</p></div>
+        </div>
+        <p className="mt-8 text-[10px] font-bold tracking-[.35em] text-white/25">RANKINGS OPEN AT MIDNIGHT · az</p>
+      </> : <div className="animate-[az-message-in_.9s_ease-out_both]"><p className="mt-8 text-xs font-black tracking-[.45em] text-violet-300">SYSTEM UPDATE UNLOCKED</p><h1 className="mt-5 text-6xl font-black sm:text-8xl">UPD <span className="text-violet-300">2</span></h1><p className="mt-5 text-lg font-black uppercase tracking-[.2em] text-violet-100">The Shadow Monarch</p><p className="mt-6 text-sm text-white/50">The ranking gate will open in the next chapter.</p></div>}
     </div>
   </section>;
 }
@@ -518,6 +571,34 @@ export default function Home() {
 
   const [screen, setScreen] = useState<Screen>("welcome");
   const [tab, setTab] = useState<Tab>("lobby");
+  const [installPrompt, setInstallPrompt] = useState<any>(null);
+  const [appInstalled, setAppInstalled] = useState(false);
+  const [installMessage, setInstallMessage] = useState("");
+
+  useEffect(() => {
+    const standalone = window.matchMedia("(display-mode: standalone)").matches || Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+    setAppInstalled(standalone);
+    const handlePrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> });
+    };
+    const handleInstalled = () => { setAppInstalled(true); setInstallPrompt(null); setInstallMessage("Anime Zone is installed on this device."); };
+    window.addEventListener("beforeinstallprompt", handlePrompt);
+    window.addEventListener("appinstalled", handleInstalled);
+    return () => { window.removeEventListener("beforeinstallprompt", handlePrompt); window.removeEventListener("appinstalled", handleInstalled); };
+  }, []);
+
+  async function installAnimeZone() {
+    if (appInstalled) return;
+    if (!installPrompt) {
+      setInstallMessage("To install, use your browser menu and choose ‘Install app’ or ‘Add to Home Screen’.");
+      return;
+    }
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === "accepted") setInstallMessage("Anime Zone installation started.");
+    setInstallPrompt(null);
+  }
 
   const [username, setUsername] = useState("");
   const [isGuestAccount, setIsGuestAccount] = useState(false);
@@ -2826,8 +2907,8 @@ if (insertedMessage?.id) {
   }
 
   return (
-    <main data-az-theme={theme} className="az-theme-root relative min-h-screen overflow-hidden bg-[#11131d] pb-24 text-[#f4f5fb] before:pointer-events-none before:fixed before:inset-0 before:bg-[radial-gradient(ellipse_at_10%_0%,rgba(75,55,130,0.22),transparent_35%),radial-gradient(ellipse_at_90%_35%,rgba(8,90,120,0.16),transparent_35%)] before:content-['']">
-      {screen === "lobby" && <NotificationPrompt />}
+    <main data-az-theme={theme} className={`az-theme-root relative min-h-screen overflow-hidden pb-24 text-[#f4f5fb] ${tab === "lobby" ? "bg-black before:content-none" : "bg-[#11131d] before:pointer-events-none before:fixed before:inset-0 before:bg-[radial-gradient(ellipse_at_10%_0%,rgba(75,55,130,0.22),transparent_35%),radial-gradient(ellipse_at_90%_35%,rgba(8,90,120,0.16),transparent_35%)] before:content-['']"}`} style={tab === "lobby" ? { backgroundColor: "#000000" } : undefined}>
+      {screen === "lobby" && tab !== "lobby" && <NotificationPrompt />}
       {theme === "snow-blue" && (tab === "chat" || tab === "global") && <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-40 overflow-hidden">{Array.from({ length: 42 }, (_, index) => <span key={index} className="az-snowflake" style={{ left: `${(index * 37) % 100}%`, fontSize: `${8 + (index % 5) * 3}px`, animationDuration: `${7 + (index % 9) * 1.35}s`, animationDelay: `${-((index * 1.7) % 18)}s`, opacity: 0.35 + (index % 5) * 0.12 }}>❄</span>)}</div>}
       <style>{`
         .az-theme-root { transition: background-color .2s ease, color .2s ease; }
@@ -2856,10 +2937,10 @@ if (insertedMessage?.id) {
             }} aria-label="Open your profile" className="h-12 w-12 shrink-0 overflow-hidden rounded-full border-2 border-[#7771a8] bg-[#272a3a] shadow-lg">
               {profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />}
             </button>
-            <button type="button" onClick={() => {
+{tab !== "lobby" &&             <button type="button" onClick={() => {
               setFriendSearchOpen(true); setFriendSearchTerm(""); setFriendSearchResults([]);
               setFriendError(""); setFriendNotice("");
-            }} aria-label="Search friends" title="Search friends" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#41445b] bg-[#202333] text-xl text-white hover:bg-[#30354b]">⌕</button>
+            }} aria-label="Search friends" title="Search friends" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#41445b] bg-[#202333] text-xl text-white hover:bg-[#30354b]">⌕</button>}
             <div className="min-w-0">
               <p className="truncate text-sm font-black text-white">{profile?.display_name || username}</p>
               <p className="text-xs text-[#a5a8bd]">{formatLastSeen(profile?.last_seen_at ?? null)}</p>
@@ -2880,62 +2961,13 @@ if (insertedMessage?.id) {
             <button type="button" onClick={() => void logOut()} disabled={loading} className="rounded-xl border border-[#41445b] bg-[#202333] px-3 py-2 text-xs font-bold text-[#d8daea] hover:bg-[#30354b] disabled:opacity-50">{loading ? "…" : "Log out"}</button>
           </div>
         </header>}
+        {(tab === "lobby" || tab === "leaderboard") && !appInstalled && <div className="pb-3">
+          <button type="button" onClick={() => void installAnimeZone()} className="flex w-full items-center justify-center gap-2 rounded-xl border border-violet-300/20 bg-violet-500/10 px-4 py-3 text-xs font-black text-violet-100 transition hover:bg-violet-500/20">⬇ Install Anime Zone</button>
+          {installMessage && <p role="status" className="mt-2 text-center text-[11px] text-violet-200/70">{installMessage}</p>}
+        </div>}
 
         {tab === "lobby" ? (
-          <div className="mx-auto grid max-w-7xl grid-cols-1 gap-6 pb-8 lg:grid-cols-[minmax(0,1fr)_320px]">
-            <section className="min-w-0 space-y-6">
-              <section className="rounded-3xl border border-[#34384d] bg-[#1c2030] p-5 shadow-xl">
-                <div className="flex items-center justify-between gap-3">
-                  <h2 className="font-black text-white">📢 Admin announcements</h2>
-                  <span className="rounded-full bg-[#292e43] px-3 py-1 text-[10px] font-black text-[#aeb5d2]">OFFICIAL</span>
-                </div>
-                {announcements.length === 0 ? <p className="mt-4 rounded-2xl bg-[#24293a] p-4 text-sm text-[#b2b7ca]">No messages from admin yet.</p> :
-                  <div className="mt-4 space-y-3">{announcements.map((item) => <article key={item.id} className="rounded-2xl bg-[#24293a] p-4"><p className="whitespace-pre-wrap break-words text-sm leading-6 text-white">{item.message}</p><time className="mt-2 block text-[10px] text-[#929ab8]">{new Date(item.created_at).toLocaleString()}</time></article>)}</div>}
-                {isAdmin && <div className="mt-4 border-t border-[#363b50] pt-4"><p className="mb-2 text-xs font-bold text-[#c2c8e0]">ADMIN · POST AN ANNOUNCEMENT</p><textarea value={announcementDraft} onChange={(e) => setAnnouncementDraft(e.target.value)} maxLength={1000} rows={3} placeholder="Write an update for everyone…" className="w-full rounded-xl border border-[#414760] bg-[#151927] p-3 text-sm text-white outline-none placeholder:text-[#737b98] focus:border-[#8b7be0]" /><button type="button" onClick={() => void postAnnouncement()} disabled={!announcementDraft.trim() || announcementSending} className="mt-2 rounded-xl bg-[#7564d8] px-4 py-2.5 text-xs font-black text-white disabled:opacity-50">{announcementSending ? "Publishing…" : "Publish announcement"}</button>{announcementError && <p className="mt-2 text-xs text-rose-300">{announcementError}</p>}</div>}
-              </section>
-              <div className="rounded-3xl border border-[#34384d] bg-[#1c2030] p-5 shadow-sm sm:p-7">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-[.2em] text-[#8b5cf6]">Your anime community</p>
-                    <h1 className="mt-2 text-3xl font-black tracking-tight text-white sm:text-4xl">Welcome back, {profile?.display_name || username || "Anime fan"}.</h1>
-                    <p className="mt-2 text-sm text-[#a5abc2]">See what's happening across Anime Zone today.</p>
-                  </div>
-                  <button type="button" onClick={() => setTab("global")} className="rounded-full bg-[#8055d6] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#7045c5]">Join Global Chat <span aria-hidden="true">→</span></button>
-                </div>
-                <div className="mt-6 flex flex-wrap items-center gap-4 border-t border-[#303449] pt-4 text-xs font-semibold text-[#929ab8]">
-                  <span><span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-emerald-500" />{onlineNow} members online</span>
-                  <span>{siteVisits.toLocaleString()} community visits</span>
-                  <span>Out of this world ✦</span>
-                </div>
-              </div>
-
-              <section className="rounded-3xl border border-[#34384d] bg-[#1c2030] p-5 shadow-sm sm:p-6">
-                <div className="flex flex-wrap items-end justify-between gap-3">
-                  <div><p className="text-xs font-bold uppercase tracking-[.18em] text-[#8b5cf6]">Community decides</p><h2 className="mt-1 text-2xl font-black text-white">🗳️ Monthly Anime</h2><p className="mt-1 text-sm text-[#a5abc2]">Vote for the anime that should represent Anime Zone this month.</p></div>
-                  <span className="rounded-full bg-[#f3efff] px-3 py-1.5 text-xs font-bold text-[#7954c7]">{getSouthAfricaMonthKey()}</span>
-                </div>
-                <div className="mt-5 grid gap-2 sm:grid-cols-2">
-                  {monthlyVotes.map((item, index) => <button key={item.anime_name} type="button" disabled={monthlyVoteLoading} onClick={() => void castMonthlyAnimeVote(item.anime_name)} className={`rounded-2xl border p-4 text-left transition hover:border-[#bda6ed] disabled:cursor-not-allowed disabled:opacity-60 ${item.my_vote ? "border-[#9b7be1] bg-[#f5f0ff]" : "border-[#eeeaf4] bg-[#1c2030] hover:bg-[#fbf9ff]"}`}><div className="flex items-center justify-between gap-2"><span className="font-bold text-white">{index + 1}. {item.anime_name}</span><span className="rounded-full bg-[#f0eaff] px-2.5 py-1 text-xs font-bold text-[#7954c7]">{item.votes}</span></div><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[#f0edf5]"><div className="h-full rounded-full bg-[#8b5cf6]" style={{width: `${Math.max(0, ...monthlyVotes.map(v => v.votes)) ? item.votes / Math.max(1, ...monthlyVotes.map(v => v.votes)) * 100 : 0}%`}} /></div><p className="mt-2 text-xs font-semibold text-[#8055d6]">{item.my_vote ? "✓ Your vote" : "Vote for this anime"}</p></button>)}
-                </div>
-                {monthlyVotes.length === 0 && !monthlyVoteLoading && <p className="mt-4 text-sm text-[#a5abc2]">Monthly voting options are loading or not available yet.</p>}
-                {monthlyVoteLoading && <p className="mt-3 text-xs text-[#a5abc2]">Updating votes…</p>}
-                {monthlyVoteError && <p role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-600">{monthlyVoteError}</p>}
-                <p className="mt-4 text-xs text-[#9993a5]">Voting resets each calendar month. You can change your vote before the month ends.</p>
-              </section>
-
-              <section className="rounded-3xl border border-[#34384d] bg-[#1c2030] p-5 shadow-sm sm:p-6">
-                <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.18em] text-[#8b5cf6]">Community ideas</p><h2 className="mt-1 text-xl font-black text-white">Help shape Anime Zone</h2></div><button type="button" onClick={() => void loadSuggestions()} disabled={suggestionsLoading} className="rounded-full px-3 py-2 text-xs font-bold text-[#8055d6] hover:bg-[#f5f0ff]">{suggestionsLoading ? "Loading…" : "Refresh"}</button></div>
-                <div className="mt-4 rounded-2xl bg-[#faf8fd] p-3"><textarea value={suggestionText} onChange={(event) => {setSuggestionText(event.target.value);setSuggestionError("");}} maxLength={300} rows={2} placeholder="Suggest a feature or improvement…" className="w-full resize-y bg-transparent px-2 py-1 text-sm text-white outline-none placeholder:text-[#aaa4b2]"/><div className="flex items-center justify-between"><span className="text-xs text-[#9993a5]">{suggestionText.length}/300</span><button type="button" onClick={() => void postSuggestion()} disabled={postingSuggestion || !suggestionText.trim()} className="rounded-full bg-[#8055d6] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{postingSuggestion ? "Sending…" : "Share idea"}</button></div></div>
-                {suggestionError && <p role="alert" className="mt-3 text-sm text-red-600">{suggestionError}</p>}
-                <div className="mt-4 divide-y divide-[#f0edf5]">{suggestions.slice(0,5).map((item) => <article key={item.id} className="py-4 first:pt-1"><div className="flex items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-2"><button type="button" onClick={() => void openMemberProfile(item.user_id, item.username)} aria-label={`View @${item.username}'s profile`} className="h-9 w-9 shrink-0 overflow-hidden rounded-full bg-[#eeeaff] ring-1 ring-[#ddd4f5]">{item.avatar_url ? <img src={item.avatar_url} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center text-sm font-black text-[#7561c8]">{item.username.charAt(0).toUpperCase()}</span>}</button><button type="button" onClick={() => void openMemberProfile(item.user_id, item.username)} className="truncate text-sm font-bold text-white hover:text-[#8055d6]">@{item.username}</button></div><time className="shrink-0 text-xs text-[#9993a5]">{new Date(item.created_at).toLocaleDateString()}</time></div><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[#5f596c]">{item.content}</p><div className="mt-3 flex gap-3 text-xs"><button type="button" onClick={() => void voteOnSuggestion(item.id, 1)} className={`font-bold ${item.myVote === 1 ? "text-[#8055d6]" : "text-[#8e879b]"}`}>👍 {item.likes}</button><button type="button" onClick={() => void voteOnSuggestion(item.id, -1)} className={`font-bold ${item.myVote === -1 ? "text-rose-600" : "text-[#8e879b]"}`}>👎 {item.dislikes}</button>{isAdmin && <button type="button" onClick={() => void deleteSuggestion(item.id)} disabled={deletingSuggestionId === item.id} className="ml-auto font-bold text-rose-600">Delete</button>}</div></article>)}{suggestions.length === 0 && <p className="py-6 text-center text-sm text-[#9993a5]">No community ideas yet. Start one.</p>}</div>
-              </section>
-            </section>
-
-            <aside className="space-y-5 lg:sticky lg:top-5 lg:self-start">
-              <section className="rounded-3xl border border-[#34384d] bg-[#1c2030] p-5 shadow-sm"><h2 className="font-black text-white">Your space</h2><div className="mt-4 space-y-1"><button type="button" onClick={() => setTab("global")} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold text-[#5f596c] hover:bg-[#f7f3ff]"><span className="text-lg">🌐</span> Global Chat <span className="ml-auto text-[#8055d6]">→</span></button><button type="button" onClick={() => setTab("chat")} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold text-[#5f596c] hover:bg-[#f7f3ff]"><span className="text-lg">👥</span> Friends & messages <span className="ml-auto text-[#8055d6]">→</span></button><button type="button" onClick={() => setFriendSearchOpen(true)} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold text-[#5f596c] hover:bg-[#f7f3ff]"><span className="text-lg">＋</span> Find people <span className="ml-auto text-[#8055d6]">→</span></button></div></section>
-              <section className="rounded-3xl border border-[#34384d] bg-[#1c2030] p-5 shadow-sm"><h2 className="font-black text-white">Community status</h2><p className="mt-3 text-sm text-[#a5abc2]"><span className="mr-2 inline-block h-2 w-2 rounded-full bg-emerald-500" />{onlineNow} online now</p><p className="mt-2 text-sm text-[#a5abc2]">{friends.length} friends connected</p></section>
-            </aside>
-          </div>
+          <EventLobby />
         ) : tab === "chat" ? (
           <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 flex min-h-0 flex-col overflow-hidden bg-[#10121b] md:static md:mx-auto md:mb-6 md:h-[calc(100dvh-90px)] md:max-w-none md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
             {!selectedChatFriend && <header className="flex shrink-0 items-center justify-between gap-4 border-b border-[#303449] bg-[#171a27] px-4 py-4 sm:px-6 md:rounded-t-3xl">
@@ -2994,10 +3026,11 @@ if (insertedMessage?.id) {
           <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 flex min-h-0 flex-col bg-[#10121b] md:static md:mx-auto md:mb-6 md:h-[calc(100dvh-90px)] md:max-w-none md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
             <header className="flex shrink-0 items-center gap-3 border-b border-[#303449] bg-[#171a27] px-4 py-3 sm:px-6 sm:py-4 md:rounded-t-3xl">
               <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#f1eaff] text-xl">🌐</div>
+              <button type="button" onClick={() => { setDisplayName(profile?.display_name || username); setBio(profile?.bio || ""); setProfileError(""); setProfileMenuOpen(true); setEditingProfile(false); }} aria-label="Open your profile" className="h-10 w-10 shrink-0 overflow-hidden rounded-full border-2 border-[#7771a8] bg-[#272a3a]">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />}</button>
               <div className="min-w-0"><h1 className="font-black text-white">Global Chat</h1><p className="text-xs text-[#a2a8c0]">Anime Zone community · Saved messages</p></div>
               <button type="button" onClick={() => setThemeMenuOpen((open) => !open)} className="ml-auto rounded-full border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm text-white" aria-label="Choose theme">🎨</button>
               <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-300">● LIVE</span>{unreadMentionCount > 0 && <button type="button" onClick={() => void markMentionNotificationsRead()} className="rounded-full bg-rose-500 px-2.5 py-1 text-[11px] font-black text-white">🔔 {unreadMentionCount}</button>}
-              <button type="button" onClick={() => void loadGlobalMessages()} aria-label="Refresh chat" className="rounded-full px-3 py-2 text-sm font-bold text-[#8055d6] hover:bg-[#f7f3ff]">↻</button>
+              <button type="button" onClick={() => void loadGlobalMessages()} aria-label="Refresh chat" className="rounded-full px-3 py-2 text-sm font-bold text-[#8055d6] hover:bg-[#f7f3ff]">↻</button><button type="button" onClick={() => void logOut()} disabled={loading} className="rounded-xl border border-[#41445b] bg-[#202333] px-3 py-2 text-[10px] font-bold text-[#d8daea] disabled:opacity-50">{loading ? "…" : "Log out"}</button>
             </header>
             <div ref={globalScrollRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain bg-[#10121b] px-3 py-5 sm:px-6 md:px-8">
               <div className="mx-auto mb-5 max-w-md text-center"><p className="text-xs font-bold uppercase tracking-[.16em] text-[#9a8ab5]">Welcome to the conversation</p><p className="mt-1 text-xs text-[#aaa3b3]">Be respectful. Keep it anime-friendly.</p></div>
@@ -3402,7 +3435,7 @@ if (insertedMessage?.id) {
       )}
 
       <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-[#303449] bg-[#171a27]/95 px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-2 text-white backdrop-blur">
-        <div className="mx-auto flex max-w-4xl items-center justify-around gap-1">
+        <div className="mx-auto flex max-w-xl items-center justify-around gap-2">
           <button
             onClick={() => setTab("lobby")}
             className={`flex flex-col items-center gap-1 rounded-xl px-2 py-2 text-[11px] font-bold transition ${
@@ -3413,19 +3446,6 @@ if (insertedMessage?.id) {
           >
             <span className="text-xl">🏠</span>
             Lobby
-          </button>
-          <button
-            onClick={() => setTab("chat")}
-            className={`flex flex-col items-center gap-1 rounded-xl px-2 py-2 text-[11px] font-bold transition ${
-              tab === "chat"
-                ? "bg-[#30334d] text-white"
-                : "text-[#9ba2bc]"
-            }`}
-          >
-            <span className="relative text-xl">💬
-              {unreadMessageCount > 0 && <span className="absolute -bottom-3 -right-4 min-w-5 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-black leading-4 text-white">{unreadMessageCount}</span>}
-            </span>
-            Chat
           </button>
           <button
             onClick={() => setTab("global")}
@@ -3440,13 +3460,6 @@ if (insertedMessage?.id) {
           >
             <span className="text-xl">🏆</span>
             Leaderboard
-          </button>
-          <button
-            onClick={() => setTab("watch")}
-            className={`flex flex-col items-center gap-1 rounded-xl px-2 py-2 text-[11px] font-bold transition ${tab === "watch" ? "bg-[#30334d] text-white" : "text-[#9ba2bc]"}`}
-          >
-            <span className="text-xl">🎬</span>
-            Watch
           </button>
         </div>
       </nav>
