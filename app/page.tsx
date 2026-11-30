@@ -19,13 +19,14 @@ type Screen =
 
 type Tab = "lobby" | "chat" | "global" | "leaderboard" | "watch";
 type ImageType = "avatar" | "banner";
-type AnimeTheme = "light" | "dark" | "neon-blue" | "neon-purple" | "snow-blue";
+type AnimeTheme = "light" | "dark" | "neon-blue" | "neon-purple" | "snow-blue" | "rain";
 const ANIME_THEMES: { id: AnimeTheme; label: string; emoji: string }[] = [
   { id: "light", label: "Light", emoji: "☀️" },
   { id: "dark", label: "Dark", emoji: "🌙" },
   { id: "neon-blue", label: "Neon Blue", emoji: "💠" },
   { id: "neon-purple", label: "Neon Purple", emoji: "💜" },
   { id: "snow-blue", label: "Anime Zone Snow Blue", emoji: "❄️" },
+  { id: "rain", label: "Rain", emoji: "🌧️" },
 ];
 
 type Profile = {
@@ -87,8 +88,31 @@ type GlobalMessage = {
   reply_preview?: string | null;
 };
 
-type WatchMessage = {
+type WatchRoom = {
   id: string;
+  room_code: string;
+  name: string;
+  created_by: string;
+  video_url: string | null;
+  playback_position: number;
+  is_playing: boolean;
+  playback_updated_at: string | null;
+  created_at: string;
+  member_count: number;
+  creator_username: string;
+  creator_display_name: string;
+};
+
+type WatchRoomMember = {
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+};
+
+type WatchRoomMessage = {
+  id: string;
+  room_id: string;
   user_id: string;
   content: string;
   created_at: string;
@@ -97,17 +121,22 @@ type WatchMessage = {
   avatar_url: string | null;
 };
 
-type WatchVideoSettings = {
-  id: boolean;
-  video_url: string | null;
-  updated_at: string;
-};
-
 type Announcement = {
   id: string;
   message: string;
   created_at: string;
   created_by: string;
+  admin_username?: string;
+  admin_display_name?: string | null;
+  admin_avatar_url?: string | null;
+};
+
+type ActivePerson = {
+  user_id: string;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+  last_seen_at: string | null;
 };
 
 type SuggestionVote = -1 | 1;
@@ -147,6 +176,21 @@ function getSouthAfricaMonthKey(): string {
   const year = parts.find((part) => part.type === "year")?.value ?? "";
   const month = parts.find((part) => part.type === "month")?.value ?? "";
   return `${year}-${month}`;
+}
+
+// December 2026 is already reserved for Solo Leveling. The fresh monthly vote
+// therefore targets January 2027, then rolls forward one month at a time.
+function getUpcomingThemeVoteMonthKey(): string {
+  const currentKey = getSouthAfricaMonthKey();
+  const baseKey = currentKey <= "2026-12" ? "2026-12" : currentKey;
+  const [year, month] = baseKey.split("-").map(Number);
+  const next = new Date(Date.UTC(year, month, 1));
+  return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function getMonthLabel(monthKey: string): string {
+  return new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" })
+    .format(new Date(`${monthKey}-01T00:00:00Z`));
 }
 
 const ANIME_ZONE_STICKER_PREFIX = "AZSTICKER:";
@@ -232,246 +276,310 @@ function StickerPicker({ onSelect, onClose }: { onSelect: (url: string) => void;
   );
 }
 
-type WatchPlaybackRow = {
-  id: boolean;
-  playback_position: number;
-  is_playing: boolean;
-  updated_at: string;
-  updated_by: string | null;
-};
-
 type WatchEmbedInfo = { type: "youtube" | "vimeo" | "instagram" | "tiktok" | "video" | "invalid"; src: string };
 
-function SyncedWatchPlayer({
-  client,
-  isAdmin,
-  videoUrl,
-  getEmbed,
-}: {
-  client: ReturnType<typeof createClient>;
-  isAdmin: boolean;
-  videoUrl: string;
-  getEmbed: (url: string) => WatchEmbedInfo;
-}) {
+function WatchRoomPlayer({ client, room, getEmbed }: { client: ReturnType<typeof createClient>; room: WatchRoom; getEmbed: (url: string) => WatchEmbedInfo }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const currentTimeRef = useRef(0);
+  const applyingRemote = useRef(false);
+  const lastStamp = useRef(0);
   const playingRef = useRef(false);
-  const applyingRemoteRef = useRef(false);
-  const lastAppliedUpdateRef = useRef<string | null>(null);
-  const [playback, setPlayback] = useState<WatchPlaybackRow | null>(null);
-  const [playbackError, setPlaybackError] = useState("");
-  const [duration, setDuration] = useState(0);
-  const embed = videoUrl ? getEmbed(videoUrl) : { type: "invalid" as const, src: "" };
-  const supportsSync = embed.type === "video" || embed.type === "youtube";
+  const [currentTime, setCurrentTime] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const embed = room.video_url ? getEmbed(room.video_url) : { type: "invalid" as const, src: "" };
+  const supportsSync = embed.type === "youtube" || embed.type === "video";
 
-  function sendYoutubeCommand(func: string, args: unknown[] = []) {
+  function youtubeCommand(func: string, args: unknown[] = []) {
     iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args }), "*");
   }
 
-  function applyPlaybackState(row: WatchPlaybackRow, force = false) {
-    const updateStamp = row.updated_at;
-    const isNewCommand = force || updateStamp !== lastAppliedUpdateRef.current;
-    const elapsed = row.is_playing ? Math.max(0, (Date.now() - new Date(row.updated_at).getTime()) / 1000) : 0;
-    const targetTime = Math.max(0, Number(row.playback_position || 0) + elapsed);
+  function applyRemote(row: { playback_position: number; is_playing: boolean; playback_updated_at: string | null }, force = false) {
+    if (!row.playback_updated_at) return;
+    const stamp = new Date(row.playback_updated_at).getTime();
+    if (!Number.isFinite(stamp) || (!force && stamp <= lastStamp.current)) return;
+    lastStamp.current = stamp;
+    const elapsed = row.is_playing ? Math.max(0, (Date.now() - stamp) / 1000) : 0;
+    const target = Math.max(0, Number(row.playback_position || 0) + elapsed);
     playingRef.current = row.is_playing;
-    if (isNewCommand) {
-      lastAppliedUpdateRef.current = updateStamp;
-      currentTimeRef.current = targetTime;
-      setPlayback(row);
-    }
-    const player = embed.type === "video" ? videoRef.current : null;
-    const actualTime = player?.currentTime ?? currentTimeRef.current;
-    const drift = Math.abs(actualTime - targetTime);
-    // Realtime commands apply immediately. Polling only corrects meaningful drift;
-    // it never seeks the player back to the same timestamp every few seconds.
-    const shouldSeek = isNewCommand ? drift > 1.25 : row.is_playing && drift > 4.5;
-    if (embed.type === "video" && player) {
-      applyingRemoteRef.current = true;
-      if (shouldSeek && Number.isFinite(targetTime)) player.currentTime = targetTime;
-      if (row.is_playing && player.paused) void player.play().catch(() => setPlaybackError("Tap play once on your device to allow synchronized playback."));
+    setIsPlaying(row.is_playing);
+    setCurrentTime(target);
+    applyingRemote.current = true;
+    if (embed.type === "video" && videoRef.current) {
+      const player = videoRef.current;
+      if (Math.abs(player.currentTime - target) > 1.5) player.currentTime = target;
+      if (row.is_playing && player.paused) void player.play().catch(() => undefined);
       if (!row.is_playing && !player.paused) player.pause();
-      window.setTimeout(() => { applyingRemoteRef.current = false; }, 900);
-    } else if (embed.type === "youtube" && isNewCommand) {
-      applyingRemoteRef.current = true;
-      if (shouldSeek) sendYoutubeCommand("seekTo", [targetTime, true]);
-      sendYoutubeCommand(row.is_playing ? "playVideo" : "pauseVideo");
-      window.setTimeout(() => { applyingRemoteRef.current = false; }, 900);
+    } else if (embed.type === "youtube") {
+      youtubeCommand("seekTo", [target, true]);
+      youtubeCommand(row.is_playing ? "playVideo" : "pauseVideo");
     }
+    window.setTimeout(() => { applyingRemote.current = false; }, 800);
   }
 
-  async function loadPlayback() {
-    const { data, error } = await client.from("anime_watch_playback_state").select("id, playback_position, is_playing, updated_at, updated_by").eq("id", true).maybeSingle();
-    if (error) {
-      setPlaybackError(error.message.includes("anime_watch_playback_state") ? "Run the Watch playback SQL setup below before using synchronized playback." : error.message);
-      return;
-    }
-    if (data) applyPlaybackState(data as WatchPlaybackRow);
-  }
-
-  async function savePlayback(nextTime: number, nextPlaying: boolean) {
-    if (!isAdmin) return;
+  async function saveState(position: number, playing: boolean) {
     const { data: auth } = await client.auth.getUser();
     if (!auth.user) return;
-    const row = {
-      id: true,
-      playback_position: Math.max(0, Number(nextTime) || 0),
-      is_playing: nextPlaying,
-      updated_at: new Date().toISOString(),
-      updated_by: auth.user.id,
-    };
-    const { error } = await client.from("anime_watch_playback_state").upsert(row, { onConflict: "id" });
-    if (error) setPlaybackError(error.message);
-    else {
-      currentTimeRef.current = row.playback_position;
-      playingRef.current = nextPlaying;
-      lastAppliedUpdateRef.current = row.updated_at;
-      setPlayback(row as WatchPlaybackRow);
-      setPlaybackError("");
-    }
-  }
-
-  async function togglePlayback() {
-    if (!isAdmin || !supportsSync) return;
-    const nextPlaying = !playingRef.current;
-    if (embed.type === "video" && videoRef.current) {
-      applyingRemoteRef.current = true;
-      if (nextPlaying) await videoRef.current.play().catch(() => setPlaybackError("Your browser blocked playback. Press Play for all again."));
-      else videoRef.current.pause();
-      currentTimeRef.current = videoRef.current.currentTime;
-      window.setTimeout(() => { applyingRemoteRef.current = false; }, 900);
-    } else if (embed.type === "youtube") {
-      sendYoutubeCommand(nextPlaying ? "playVideo" : "pauseVideo");
-    }
-    await savePlayback(currentTimeRef.current, nextPlaying);
-  }
-
-  async function seekBy(seconds: number) {
-    if (!isAdmin || !supportsSync) return;
-    const base = embed.type === "video" && videoRef.current ? videoRef.current.currentTime : currentTimeRef.current;
-    const next = Math.max(0, Math.min(duration || Number.MAX_SAFE_INTEGER, base + seconds));
-    if (embed.type === "video" && videoRef.current) videoRef.current.currentTime = next;
-    if (embed.type === "youtube") sendYoutubeCommand("seekTo", [next, true]);
-    currentTimeRef.current = next;
-    await savePlayback(next, playingRef.current);
+    const stamp = Math.max(Date.now(), lastStamp.current + 1);
+    const updatedAt = new Date(stamp).toISOString();
+    const { error } = await client.from("anime_watch_rooms").update({ playback_position: Math.max(0, position), is_playing: playing, playback_updated_at: updatedAt }).eq("id", room.id);
+    if (error) console.error("Room playback sync error:", error);
+    else { lastStamp.current = stamp; playingRef.current = playing; setIsPlaying(playing); setCurrentTime(Math.max(0, position)); }
   }
 
   useEffect(() => {
-    setPlayback(null);
-    currentTimeRef.current = 0;
+    if (embed.type !== "youtube" || !isPlaying) return;
+    const timer = window.setInterval(() => setCurrentTime((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [embed.type, isPlaying]);
+
+  useEffect(() => {
+    if (!room.video_url || !supportsSync) return;
+    lastStamp.current = 0;
     playingRef.current = false;
-    lastAppliedUpdateRef.current = null;
-    void loadPlayback();
-    const channel = client.channel("anime-zone-watch-playback")
-      .on("postgres_changes", { event: "*", schema: "public", table: "anime_watch_playback_state" }, (payload) => {
-        const row = payload.new as WatchPlaybackRow;
-        if (row && row.id === true) applyPlaybackState(row);
-      })
-      .subscribe();
-    const poll = window.setInterval(() => { void loadPlayback(); }, 15000);
-    return () => { window.clearInterval(poll); void client.removeChannel(channel); };
+    setCurrentTime(0);
+    setIsPlaying(false);
+    let cancelled = false;
+    const load = async () => {
+      const { data, error } = await client.from("anime_watch_rooms").select("playback_position, is_playing, playback_updated_at").eq("id", room.id).maybeSingle();
+      if (!cancelled && !error && data) applyRemote(data);
+    };
+    void load();
+    const channel = client.channel(`watch-room-playback-${room.id}`).on("postgres_changes", { event: "UPDATE", schema: "public", table: "anime_watch_rooms", filter: `id=eq.${room.id}` }, (payload) => {
+      const row = payload.new as { playback_position: number; is_playing: boolean; playback_updated_at: string | null };
+      applyRemote(row);
+    }).subscribe();
+    const timer = window.setInterval(() => { void load(); }, 12000);
+    return () => { cancelled = true; window.clearInterval(timer); void client.removeChannel(channel); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [videoUrl]);
+  }, [room.id, room.video_url, embed.type]);
 
-  if (!videoUrl) return <div className="flex h-full min-h-48 flex-col items-center justify-center px-6 text-center text-[#a5abc2]"><span className="text-5xl">🍿</span><p className="mt-4 font-bold text-white">Nothing is playing yet</p><p className="mt-1 text-sm">An admin can add a shared video or start a live screen share.</p></div>;
-  if (embed.type === "invalid") return <div className="flex h-full items-center justify-center px-6 text-center text-sm text-rose-300">This video URL is not supported. Ask an admin to update it.</div>;
+  async function togglePlayback() {
+    if (!supportsSync) return;
+    const next = !playingRef.current;
+    const position = videoRef.current?.currentTime ?? currentTime;
+    applyingRemote.current = true;
+    if (embed.type === "video" && videoRef.current) {
+      if (next) await videoRef.current.play().catch(() => undefined); else videoRef.current.pause();
+    } else if (embed.type === "youtube") youtubeCommand(next ? "playVideo" : "pauseVideo");
+    await saveState(position, next);
+    window.setTimeout(() => { applyingRemote.current = false; }, 800);
+  }
 
-  return <div className="flex h-full min-h-48 flex-col bg-black">
-    <div className="relative min-h-0 flex-1 bg-black">
-      {embed.type === "video" ? <video ref={videoRef} key={embed.src} src={embed.src} playsInline preload="metadata" className="h-full w-full object-contain" onLoadedMetadata={(event) => setDuration(event.currentTarget.duration || 0)} onTimeUpdate={(event) => { if (!applyingRemoteRef.current) currentTimeRef.current = event.currentTarget.currentTime; }} onPlay={() => { if (isAdmin && !applyingRemoteRef.current) void savePlayback(videoRef.current?.currentTime || 0, true); }} onPause={() => { if (isAdmin && !applyingRemoteRef.current) void savePlayback(videoRef.current?.currentTime || 0, false); }} /> : embed.type === "youtube" ? <iframe ref={iframeRef} key={embed.src} src={embed.src} title="Anime Zone synchronized YouTube player" onLoad={() => void loadPlayback()} className="h-full w-full border-0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen /> : <><iframe key={embed.src} src={embed.src} title="Anime Zone shared video" className="h-full w-full border-0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen /><div className="absolute inset-x-2 bottom-2 rounded-lg bg-black/75 px-3 py-2 text-center text-[10px] text-white">This provider does not expose reliable remote playback controls. Use a direct MP4/WebM link or YouTube for synced play/pause/seek.</div></>}
-    </div>
-    {supportsSync && <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-white/10 bg-[#171a27] p-2.5">
-      {isAdmin ? <><button type="button" onClick={() => void seekBy(-10)} className="rounded-lg bg-[#30364c] px-3 py-2 text-xs font-bold text-white">↶ 10s</button><button type="button" onClick={() => void togglePlayback()} className="min-w-24 rounded-lg bg-[#8055d6] px-4 py-2 text-xs font-black text-white">{playback?.is_playing ? "Ⅱ Pause for all" : "▶ Play for all"}</button><button type="button" onClick={() => void seekBy(10)} className="rounded-lg bg-[#30364c] px-3 py-2 text-xs font-bold text-white">10s ↷</button></> : <span className="text-[11px] text-[#aeb7d5]">{playback?.is_playing ? "▶ Playing for everyone" : "Ⅱ Paused by an admin"}</span>}
-      <span className="text-[10px] text-[#737c9a]">{isAdmin ? "Only admins control shared playback" : "Playback is synchronized"}</span>
-    </div>}
-    {playbackError && <p role="status" className="shrink-0 bg-amber-500/10 px-3 py-2 text-center text-[10px] text-amber-200">{playbackError}</p>}
+  async function seekBy(delta: number) {
+    if (!supportsSync) return;
+    const position = Math.max(0, (videoRef.current?.currentTime ?? currentTime) + delta);
+    if (embed.type === "video" && videoRef.current) videoRef.current.currentTime = position;
+    else youtubeCommand("seekTo", [position, true]);
+    await saveState(position, playingRef.current);
+  }
+
+  if (!room.video_url || embed.type === "invalid") return <div className="flex h-full min-h-40 flex-col items-center justify-center px-6 text-center"><span className="text-4xl">📺</span><p className="mt-3 text-sm font-black text-white">No stream added yet</p><p className="mt-1 max-w-xs text-xs leading-5 text-[#929ab8]">Paste a supported video link below to start the room stream.</p></div>;
+
+  return <div className="flex h-full min-h-0 flex-col bg-black">
+    <div className="relative min-h-0 flex-1 bg-black">{embed.type === "video" ? <video ref={videoRef} key={room.video_url} src={embed.src} controls playsInline onLoadedMetadata={() => { if (room.playback_updated_at) applyRemote(room, true); }} onPlay={() => { if (!applyingRemote.current) void saveState(videoRef.current?.currentTime || 0, true); }} onPause={() => { if (!applyingRemote.current) void saveState(videoRef.current?.currentTime || 0, false); }} onSeeked={() => { if (!applyingRemote.current) void saveState(videoRef.current?.currentTime || 0, playingRef.current); }} onTimeUpdate={() => setCurrentTime(videoRef.current?.currentTime || 0)} className="h-full w-full bg-black object-contain" /> : <iframe ref={iframeRef} key={room.video_url} src={embed.src} onLoad={() => { if (room.playback_updated_at) applyRemote(room, true); }} title={`${room.name} stream`} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen className="h-full w-full border-0 bg-black" />}</div>
+    {supportsSync ? <div className="flex shrink-0 items-center justify-center gap-2 border-t border-[#303449] bg-[#171a27] px-2 py-2"><button type="button" onClick={() => void seekBy(-10)} className="rounded-lg border border-[#414760] bg-[#22263a] px-3 py-2 text-[10px] font-black text-white">−10s</button><button type="button" onClick={() => void togglePlayback()} className="min-w-24 rounded-lg bg-[#8055d6] px-4 py-2 text-[10px] font-black text-white">{isPlaying ? "Ⅱ PAUSE FOR ALL" : "▶ PLAY FOR ALL"}</button><button type="button" onClick={() => void seekBy(10)} className="rounded-lg border border-[#414760] bg-[#22263a] px-3 py-2 text-[10px] font-black text-white">+10s</button><span className="hidden text-[9px] text-[#929ab8] sm:inline">Shared controls · {Math.floor(currentTime / 60)}:{String(Math.floor(currentTime % 60)).padStart(2,"0")}</span></div> : <p className="shrink-0 border-t border-[#303449] bg-[#171a27] px-3 py-2 text-center text-[9px] text-[#929ab8]">Playback controls for this provider are handled by its embedded player; shared playback sync may not be available.</p>}
   </div>;
 }
 
-const ANIME_ZONE_EVENT_END = Date.parse("2026-12-01T00:00:00+02:00");
 
-function useMidnightCountdown() {
-  const [now, setNow] = useState(() => Date.now());
+type LeaderboardCategory = "az" | "exp" | "time";
+type LeaderboardRow = {
+  user_id: string;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+  score: number;
+  rank: number;
+};
+
+function LeaderboardComingSoon({ client, userId }: { client: ReturnType<typeof createClient>; userId: string }) {
+  const [category, setCategory] = useState<LeaderboardCategory>("az");
+  const [rows, setRows] = useState<LeaderboardRow[]>([]);
+  const [joined, setJoined] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [joining, setJoining] = useState(false);
+  const [error, setError] = useState("");
+  const [announcement, setAnnouncement] = useState<LeaderboardRow | null>(null);
+  const [shadowMonarch, setShadowMonarch] = useState<LeaderboardRow | null>(null);
+  const [announcementVisible, setAnnouncementVisible] = useState(false);
+  const touchStart = useRef<number | null>(null);
+  const categories: LeaderboardCategory[] = ["az", "exp", "time"];
+  const winner = shadowMonarch;
+
+  async function loadBoard() {
+    const { data: membership, error: membershipError } = await client
+      .from("anime_leaderboard_members")
+      .select("user_id")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (membershipError) throw membershipError;
+    setJoined(Boolean(membership));
+    if (!membership) {
+      setRows([]);
+      setLoading(false);
+      return;
+    }
+    const { data, error: boardError } = await client.rpc("anime_leaderboard_get", { p_category: category });
+    if (boardError) throw boardError;
+    setRows((Array.isArray(data) ? data : []) as LeaderboardRow[]);
+    setLoading(false);
+  }
+
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const remaining = Math.max(0, ANIME_ZONE_EVENT_END - now);
-  return {
-    remaining,
-    ended: now >= ANIME_ZONE_EVENT_END,
-    hours: Math.floor(remaining / 3_600_000),
-    minutes: Math.floor((remaining % 3_600_000) / 60_000),
-    seconds: Math.floor((remaining % 60_000) / 1000),
-  };
-}
+    let active = true;
+    const refresh = async () => {
+      try {
+        const { data: membership, error: membershipError } = await client
+          .from("anime_leaderboard_members").select("user_id").eq("user_id", userId).maybeSingle();
+        if (membershipError) throw membershipError;
+        if (!active) return;
+        setJoined(Boolean(membership));
+        const [{ data, error: boardError }, { data: azData, error: azError }] = await Promise.all([
+          client.rpc("anime_leaderboard_get", { p_category: category }),
+          client.rpc("anime_leaderboard_get", { p_category: "az" }),
+        ]);
+        if (boardError) throw boardError;
+        if (azError) throw azError;
+        if (!active) return;
+        setRows((Array.isArray(data) ? data : []) as LeaderboardRow[]);
+        const azRows = (Array.isArray(azData) ? azData : []) as LeaderboardRow[];
+        setShadowMonarch(azRows.find((row) => row.rank === 1) || null);
+        if (membership && document.visibilityState === "visible" && document.hasFocus()) {
+          await client.rpc("anime_leaderboard_heartbeat");
+        }
+        setError("");
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "Could not load the Hunter rankings.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    setLoading(true);
+    void refresh();
+    const interval = window.setInterval(() => void refresh(), 30000);
+    // Profile changes (including avatar changes) refresh the RPC result immediately.
+    const profileChannel = client.channel(`anime-leaderboard-profiles-${userId}`)
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "anime_profiles" }, () => { void refresh(); })
+      .subscribe();
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      void client.removeChannel(profileChannel);
+    };
+  }, [client, userId, category]);
 
-function EventLobby() {
-  const countdown = useMidnightCountdown();
-  const [revealedLines, setRevealedLines] = useState(0);
-  const shadowLines = [
-    "The system has been watching.",
-    "The shadows are gathering.",
-    "A new power is about to awaken.",
-    "ARISE, SHADOW MONARCH.",
-  ];
   useEffect(() => {
-    if (countdown.ended) return;
-    const timer = window.setInterval(() => setRevealedLines((value) => Math.min(shadowLines.length, value + 1)), 18_000);
-    return () => window.clearInterval(timer);
-  }, [countdown.ended]);
+    if (!winner) return;
+    setAnnouncement(winner);
+    setAnnouncementVisible(true);
+    const timer = window.setTimeout(() => setAnnouncementVisible(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [winner?.user_id]);
 
-  return <section className="relative isolate flex min-h-[calc(100dvh-150px)] w-full flex-col items-center justify-center overflow-hidden bg-black px-5 py-12 text-center text-white">
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-      <div className="absolute left-1/2 top-[42%] h-[28rem] w-[28rem] -translate-x-1/2 -translate-y-1/2 rounded-full bg-violet-950/25 blur-[110px]" />
-      <div className="absolute inset-x-0 bottom-0 h-64 bg-gradient-to-t from-violet-950/10 to-transparent" />
-      <div className="absolute left-[12%] top-[18%] h-1 w-1 animate-pulse rounded-full bg-violet-300/70 shadow-[0_0_18px_5px_rgba(167,139,250,.35)]" />
-      <div className="absolute right-[16%] top-[30%] h-1 w-1 animate-pulse rounded-full bg-violet-200/60 shadow-[0_0_18px_5px_rgba(167,139,250,.3)]" />
-    </div>
-    <div className="relative z-10 mx-auto w-full max-w-3xl">
-      <p className="text-[10px] font-black uppercase tracking-[.55em] text-violet-300/70">ANIME ZONE · SYSTEM EVENT</p>
-      {!countdown.ended ? <>
-        <p className="mt-10 text-xs font-bold uppercase tracking-[.38em] text-white/45">The next era begins at midnight</p>
-        <h1 className="mt-4 text-4xl font-black tracking-tight text-white sm:text-6xl">15 VOTES FOR <span className="block bg-gradient-to-r from-violet-200 via-fuchsia-300 to-violet-500 bg-clip-text text-transparent">SOLO LEVELING</span></h1>
-        <div className="mx-auto mt-9 grid max-w-md grid-cols-3 gap-3">
-          {[{label:"HOURS",value:String(countdown.hours).padStart(2,"0")},{label:"MINUTES",value:String(countdown.minutes).padStart(2,"0")},{label:"SECONDS",value:String(countdown.seconds).padStart(2,"0")}].map((unit) => <div key={unit.label} className="rounded-2xl border border-violet-300/15 bg-white/[.035] px-3 py-5 shadow-[0_0_35px_rgba(109,40,217,.08)]"><p className="text-3xl font-black tabular-nums text-white sm:text-4xl">{unit.value}</p><p className="mt-2 text-[9px] font-black tracking-[.28em] text-violet-200/50">{unit.label}</p></div>)}
+  async function joinRankings() {
+    setJoining(true);
+    setError("");
+    try {
+      const { error: joinError } = await client.rpc("anime_leaderboard_join");
+      if (joinError) throw joinError;
+      await loadBoard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not join the rankings.");
+    } finally {
+      setJoining(false);
+    }
+  }
+
+  function moveCategory(direction: number) {
+    const current = categories.indexOf(category);
+    setCategory(categories[(current + direction + categories.length) % categories.length]);
+  }
+
+  const categoryName = category === "az" ? "AZ COINS" : category === "exp" ? "EXPERIENCE" : "TIME SPENT";
+  const formatScore = (score: number) => category === "time"
+    ? `${Math.floor(score / 3600)}h ${Math.floor((score % 3600) / 60)}m`
+    : Math.max(0, Number(score) || 0).toLocaleString();
+
+  const podium = [1, 2, 3].map((rank) => rows.find((row) => row.rank === rank)).filter(Boolean) as LeaderboardRow[];
+  const crownName = (rank: number) => rank === 1 ? "SHADOW MONARCH" : rank === 2 ? "ELITE HUNTER" : "ELITE HUNTER";
+  const avatar = (row: LeaderboardRow, size: string) => <div className={`relative flex ${size} shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-sky-300/50 bg-[#101b32] text-lg font-black text-sky-100 shadow-[0_0_25px_rgba(14,165,233,.22)]`}>
+    {row.avatar_url ? <img src={row.avatar_url} alt={`${row.username}'s avatar`} className="h-full w-full object-cover" /> : (row.display_name || row.username || "?").charAt(0).toUpperCase()}
+  </div>;
+
+  return <section className="relative min-h-[calc(100dvh-170px)] w-full overflow-hidden bg-[#050b18] px-3 pb-10 pt-5 text-white sm:px-6">
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_0%,rgba(0,139,255,.2),transparent_48%),linear-gradient(180deg,#071326_0%,#050b18_65%)]" />
+    <div className="relative z-10 mx-auto w-full max-w-6xl">
+      <div className="text-center">
+        <p className="text-[9px] font-black tracking-[.55em] text-sky-300/70 sm:text-[10px]">ANIME ZONE · HUNTER ASSOCIATION</p>
+        <h1 className="mt-2 text-3xl font-black tracking-[.08em] sm:text-5xl">HUNTER <span className="text-sky-300">RANKINGS</span></h1>
+        <p className="mt-2 text-[10px] font-bold tracking-[.25em] text-slate-400">RISE THROUGH THE RANKS. CLAIM YOUR TITLE.</p>
+      </div>
+
+      <div className="mx-auto mt-7 flex max-w-xl items-center gap-2 rounded-2xl border border-sky-300/20 bg-[#0b172b]/90 p-2 shadow-[0_0_35px_rgba(0,125,255,.09)]">
+        <button type="button" onClick={() => moveCategory(-1)} aria-label="Previous ranking" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-300/15 bg-white/[.04] text-xl text-sky-200">‹</button>
+        <div className="min-w-0 flex-1 text-center" onTouchStart={(event) => { touchStart.current = event.touches[0]?.clientX ?? null; }} onTouchEnd={(event) => { if (touchStart.current === null) return; const delta = event.changedTouches[0].clientX - touchStart.current; if (Math.abs(delta) > 45) moveCategory(delta < 0 ? 1 : -1); touchStart.current = null; }}>
+          <p className="text-[8px] font-black tracking-[.4em] text-sky-300/55">CURRENT CATEGORY</p>
+          <p className="mt-0.5 text-sm font-black tracking-[.22em] text-white sm:text-base">{categoryName}</p>
+          <div className="mt-2 flex justify-center gap-1.5">{categories.map((item) => <button key={item} type="button" onClick={() => setCategory(item)} aria-label={`Show ${item} rankings`} className={`h-1 rounded-full transition-all ${category === item ? "w-7 bg-sky-300" : "w-3 bg-slate-600"}`} />)}</div>
         </div>
-        <div className="mx-auto mt-12 min-h-36 max-w-xl space-y-3">
-          {shadowLines.slice(0, revealedLines).map((line, index) => <p key={line} className={`animate-[az-message-in_.8s_ease-out_both] text-sm font-semibold tracking-[.16em] sm:text-base ${index === 3 ? "text-lg font-black text-violet-200 drop-shadow-[0_0_16px_rgba(167,139,250,.7)]" : "text-white/45"}`} style={{animationDelay:`${index * 120}ms`}}>{line}</p>)}
-        </div>
-        <p className="mt-8 text-[9px] font-bold tracking-[.45em] text-white/20">WAIT FOR THE SYSTEM</p>
-      </> : <div className="animate-[az-message-in_.9s_ease-out_both]">
-        <p className="mt-10 text-xs font-black tracking-[.5em] text-violet-300">SYSTEM UPDATE UNLOCKED</p>
-        <h1 className="mt-5 text-6xl font-black tracking-tight text-white sm:text-8xl">UPD <span className="text-violet-300">2</span></h1>
-        <p className="mt-5 text-lg font-black uppercase tracking-[.22em] text-violet-100 sm:text-2xl">The Shadow Monarch</p>
-        <p className="mx-auto mt-8 max-w-lg text-sm leading-7 text-white/55">The countdown is over. The next chapter of Anime Zone begins now.</p>
-        <div className="mx-auto mt-10 h-px max-w-xs bg-gradient-to-r from-transparent via-violet-300/70 to-transparent" />
-        <p className="mt-8 text-xs font-black tracking-[.4em] text-violet-200/75">ARISE.</p>
+        <button type="button" onClick={() => moveCategory(1)} aria-label="Next ranking" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-300/15 bg-white/[.04] text-xl text-sky-200">›</button>
+      </div>
+
+      {error && <p role="alert" className="mx-auto mt-4 max-w-2xl rounded-xl border border-rose-400/20 bg-rose-500/10 px-4 py-3 text-center text-xs text-rose-200">{error}</p>}
+
+      {!joined && <div className="mx-auto mt-8 max-w-xl rounded-3xl border border-sky-300/20 bg-[#0b172b]/90 p-7 text-center shadow-[0_0_45px_rgba(0,125,255,.08)]">
+        <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-sky-300/25 bg-sky-400/10 text-3xl">⚔️</div>
+        <h2 className="mt-5 text-xl font-black">Your hunter journey starts here.</h2>
+        <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-400">Join the rankings to compete for AZ, build your future EXP level, and earn your place among the hunters. Only members who join are ranked.</p>
+        <button type="button" onClick={() => void joinRankings()} disabled={joining} className="mt-6 w-full rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 px-5 py-3.5 text-sm font-black tracking-wider text-white shadow-[0_0_25px_rgba(14,165,233,.25)] transition hover:brightness-110 disabled:opacity-50">{joining ? "REGISTERING…" : "JOIN THE RANKINGS"}</button>
       </div>}
-    </div>
-  </section>;
-}
-
-function LeaderboardComingSoon() {
-  const countdown = useMidnightCountdown();
-  return <section className="relative mx-auto flex min-h-[calc(100dvh-170px)] w-full max-w-6xl flex-col justify-center overflow-hidden bg-[#09090d] px-4 py-10 text-center text-white sm:px-8">
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_45%,rgba(109,40,217,.17),transparent_58%)]" />
-    <div className="relative z-10 mx-auto w-full max-w-3xl">
-      <p className="text-[10px] font-black tracking-[.45em] text-violet-300/70">ANIME ZONE · HUNTER ASSOCIATION</p>
-      {!countdown.ended ? <>
-        <h1 className="mt-5 text-4xl font-black sm:text-6xl">Your rank is being prepared.</h1>
-        <p className="mt-4 text-sm text-white/45">You will be ranked in</p>
-        <div className="mx-auto mt-8 flex max-w-md items-center justify-center gap-3 rounded-3xl border border-violet-300/20 bg-white/[.035] px-5 py-8 shadow-[0_0_55px_rgba(109,40,217,.1)]">
-          <div><p className="text-4xl font-black tabular-nums sm:text-6xl">{String(countdown.hours).padStart(2,"0")}</p><p className="mt-2 text-[9px] font-black tracking-[.3em] text-violet-200/50">HOURS</p></div><span className="pb-5 text-3xl text-violet-300/50">:</span>
-          <div><p className="text-4xl font-black tabular-nums sm:text-6xl">{String(countdown.minutes).padStart(2,"0")}</p><p className="mt-2 text-[9px] font-black tracking-[.3em] text-violet-200/50">MINUTES</p></div>
+        {category === "exp" ? <div className="mx-auto mt-8 max-w-xl rounded-3xl border border-sky-300/20 bg-[#0b172b]/90 px-6 py-12 text-center"><div className="text-4xl">✧</div><p className="mt-4 text-xs font-black tracking-[.35em] text-sky-300">EXPERIENCE SYSTEM</p><h2 className="mt-3 text-2xl font-black">Coming soon.</h2><p className="mt-3 text-sm leading-6 text-slate-400">EXP will come from being active in Anime Zone, sending messages, and joining Watch. Levels and rewards will be introduced in a later update.</p></div> : <>
+        <div className="mt-7 grid grid-cols-3 items-end gap-2 sm:mx-auto sm:max-w-3xl sm:gap-5">
+          {[podium.find((row) => row.rank === 2), podium.find((row) => row.rank === 1), podium.find((row) => row.rank === 3)].map((row, index) => {
+            const rank = index === 0 ? 2 : index === 1 ? 1 : 3;
+            const tone = rank === 1 ? "border-sky-300/55 shadow-[0_0_38px_rgba(14,165,233,.22)]" : rank === 2 ? "border-slate-300/30" : "border-orange-300/25";
+            return <div key={rank} className={`relative flex min-w-0 flex-col items-center rounded-2xl border ${tone} bg-gradient-to-b from-[#12243c] to-[#091326] px-2 pb-4 pt-4 ${rank === 1 ? "min-h-56 sm:min-h-64" : "min-h-48 sm:min-h-56"}`}>
+              {rank === 1 && <>
+                <div aria-hidden="true" className="pointer-events-none absolute -inset-3 -z-0 rounded-[1.4rem] bg-sky-400/15 blur-2xl animate-pulse" />
+                <div aria-hidden="true" className="pointer-events-none absolute left-1/2 top-[4.2rem] z-0 h-28 w-28 -translate-x-1/2 rounded-full bg-[radial-gradient(circle,rgba(56,189,248,.38)_0%,rgba(14,165,233,.16)_42%,transparent_72%)] blur-md animate-pulse sm:top-[4.5rem] sm:h-36 sm:w-36" />
+              </>}
+              <span className={`relative z-10 text-xl ${rank === 1 ? "text-sky-200 drop-shadow-[0_0_12px_rgba(56,189,248,.95)]" : rank === 2 ? "text-slate-200" : "text-orange-200"}`}>{rank === 1 ? "♛" : rank === 2 ? "✦" : "✧"}</span>
+              {row && rank === 1 ? <div className="relative z-10 my-2 flex h-20 w-20 items-center justify-center sm:h-24 sm:w-24">
+                <div aria-hidden="true" className="absolute inset-0 rounded-full border border-sky-200/70 shadow-[0_0_12px_rgba(56,189,248,.9),0_0_30px_rgba(14,165,233,.75),inset_0_0_18px_rgba(56,189,248,.35)] animate-[spin_9s_linear_infinite]" />
+                <div aria-hidden="true" className="absolute -inset-2 rounded-full bg-sky-400/25 blur-lg animate-pulse" />
+                <span aria-hidden="true" className="absolute -left-1 top-2 h-2 w-2 rounded-full bg-cyan-200 shadow-[0_0_12px_4px_rgba(34,211,238,.8)] animate-ping" />
+                <span aria-hidden="true" className="absolute -right-1 bottom-3 h-1.5 w-1.5 rounded-full bg-sky-100 shadow-[0_0_10px_3px_rgba(125,211,252,.9)] animate-pulse" />
+                <span aria-hidden="true" className="absolute left-2 -bottom-0.5 h-1.5 w-1.5 rounded-full bg-blue-200 shadow-[0_0_10px_3px_rgba(96,165,250,.9)] animate-ping" />
+                <div className="relative rounded-full p-[3px] shadow-[0_0_24px_rgba(14,165,233,.9)]">{avatar(row, "h-16 w-16 sm:h-20 sm:w-20")}</div>
+              </div> : row ? <div className="relative z-10">{avatar(row, "h-12 w-12 sm:h-16 sm:w-16")}</div> : <div className="relative z-10 flex h-12 w-12 items-center justify-center rounded-full border border-white/10 bg-white/5 text-slate-600">—</div>}
+              <p className="mt-2 w-full truncate text-center text-xs font-black sm:text-sm">{row ? `@${row.username}` : "Awaiting hunter"}</p>
+              <p className="mt-1 text-[8px] font-black tracking-[.14em] text-sky-200/65">{crownName(rank)}</p>
+              <p className="mt-2 text-base font-black tabular-nums text-white">{row ? formatScore(row.score) : "—"}</p>
+              <p className="mt-1 text-[8px] font-black tracking-[.3em] text-slate-500">#{rank}</p>
+            </div>;
+          })}
         </div>
-        <p className="mt-8 text-[10px] font-bold tracking-[.35em] text-white/25">RANKINGS OPEN AT MIDNIGHT · az</p>
-      </> : <div className="animate-[az-message-in_.9s_ease-out_both]"><p className="mt-8 text-xs font-black tracking-[.45em] text-violet-300">SYSTEM UPDATE UNLOCKED</p><h1 className="mt-5 text-6xl font-black sm:text-8xl">UPD <span className="text-violet-300">2</span></h1><p className="mt-5 text-lg font-black uppercase tracking-[.2em] text-violet-100">The Shadow Monarch</p><p className="mt-6 text-sm text-white/50">The ranking gate will open in the next chapter.</p></div>}
+
+        <div className="mt-8 overflow-hidden rounded-2xl border border-sky-300/15 bg-[#091426]/90">
+          <div className="flex items-center justify-between border-b border-white/[.07] px-4 py-3"><div><p className="text-xs font-black tracking-[.18em]">HUNTER REGISTER</p><p className="mt-1 text-[9px] text-slate-500">{rows.length} ranked hunters</p></div><span className="rounded-lg border border-sky-300/20 bg-sky-300/5 px-2 py-1 text-[9px] font-black tracking-wider text-sky-200">{categoryName}</span></div>
+          {loading ? <p className="px-4 py-10 text-center text-xs text-slate-500">Syncing hunter records…</p> : rows.length === 0 ? <p className="px-4 py-10 text-center text-xs text-slate-500">No hunters have joined this ranking yet.</p> : <div className="divide-y divide-white/[.06]">{rows.map((row) => <div key={row.user_id} className={`flex min-w-0 items-center gap-3 px-3 py-3 sm:px-5 ${row.rank === 1 ? "bg-sky-400/[.07]" : ""}`}>
+            <span className={`w-7 shrink-0 text-center text-xs font-black tabular-nums ${row.rank <= 3 ? "text-sky-200" : "text-slate-500"}`}>{String(row.rank).padStart(2,"0")}</span>
+            <div className="relative">{avatar(row, "h-10 w-10")}{row.rank === 1 && category === "az" && <span title="Shadow Monarch" className="absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full border border-sky-200/60 bg-[#0b2b4b] text-[9px] text-sky-100">♛</span>}{row.rank === 1 && category === "time" && <span title="Beru" className="absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full border border-fuchsia-200/50 bg-[#321d43] text-[9px] text-fuchsia-100">✦</span>}</div>
+            <div className="min-w-0 flex-1"><p className="truncate text-xs font-black text-white">{row.display_name || row.username}</p><p className="truncate text-[10px] text-slate-500">@{row.username}{row.rank === 1 && category === "az" ? " · SHADOW MONARCH" : row.rank === 1 && category === "time" ? " · BERU" : ""}</p></div>
+            <p className="shrink-0 text-right text-xs font-black tabular-nums text-sky-200">{formatScore(row.score)}</p>
+          </div>)}</div>}
+        </div>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[9px] font-bold tracking-wider text-slate-600"><span>AZ · MAIN CURRENCY</span><span>EXP · LEVELS COMING LATER</span><span>TIME · ACTIVE PRESENCE</span><span>GIFTER · OPENS DEC 10</span></div>
+        </>}
     </div>
+
+    {announcementVisible && announcement && <div role="status" className="fixed inset-x-3 top-4 z-[150] mx-auto max-w-lg animate-[az-message-in_.45s_ease-out_both] rounded-2xl border border-sky-300/40 bg-[#071629]/95 p-4 shadow-[0_0_45px_rgba(14,165,233,.25)] backdrop-blur-xl">
+      <div className="flex items-center gap-3">{avatar(announcement, "h-12 w-12")}<div className="min-w-0 flex-1"><p className="text-[9px] font-black tracking-[.24em] text-sky-300">SYSTEM MESSAGE</p><p className="mt-1 text-[10px] font-bold leading-4 text-white sm:text-xs">A NEW SHADOW MONARCH HAS BEEN RECOGNIZED.</p><p className="mt-1 truncate text-xs font-black text-sky-200">NEW SHADOW MONARCH: @{announcement.username}</p></div><button type="button" onClick={() => setAnnouncementVisible(false)} aria-label="Dismiss announcement" className="self-start text-slate-500">×</button></div>
+    </div>}
   </section>;
 }
 
-function LiveKitScreenShareStage({ isAdmin, fallback }: { isAdmin: boolean; fallback: ReactNode }) {
+function LiveKitScreenShareStage({ isAdmin }: { isAdmin: boolean }) {
   const screenShares = useTracks([Track.Source.ScreenShare]);
   const { localParticipant, isScreenShareEnabled } = useLocalParticipant();
   const [shareError, setShareError] = useState("");
@@ -481,45 +589,27 @@ function LiveKitScreenShareStage({ isAdmin, fallback }: { isAdmin: boolean; fall
     if (!isAdmin || shareBusy) return;
     setShareBusy(true);
     setShareError("");
-    try {
-      await localParticipant.setScreenShareEnabled(!isScreenShareEnabled);
-    } catch (error) {
-      console.error("LiveKit screen share error:", error);
-      setShareError(error instanceof Error ? error.message : "Could not start screen sharing. Check your browser permissions.");
-    } finally {
-      setShareBusy(false);
-    }
+    try { await localParticipant.setScreenShareEnabled(!isScreenShareEnabled); }
+    catch (error) { console.error("LiveKit screen share error:", error); setShareError(error instanceof Error ? error.message : "Could not start screen sharing. Check your browser permissions."); }
+    finally { setShareBusy(false); }
   }
 
-  return (
-    <div className="flex h-full min-h-0 flex-col bg-black">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#303449] bg-[#171a27] px-3 py-2.5 sm:px-4">
-        <div className="flex items-center gap-2">
-          <span className={`h-2 w-2 rounded-full ${screenShares.length > 0 ? "animate-pulse bg-rose-500" : "bg-slate-500"}`} />
-          <span className="text-xs font-black text-white">{screenShares.length > 0 ? "LIVE SCREEN SHARE" : "LIVE BROADCAST"}</span>
-        </div>
-        {isAdmin && <button type="button" onClick={() => void toggleScreenShare()} disabled={shareBusy} className={`rounded-xl px-4 py-2 text-xs font-black text-white disabled:opacity-50 ${isScreenShareEnabled ? "bg-rose-600 hover:bg-rose-500" : "bg-emerald-600 hover:bg-emerald-500"}`}>
-          {shareBusy ? "Please wait…" : isScreenShareEnabled ? "■ Stop sharing" : "▣ Start screen share"}
-        </button>}
-      </div>
-      {shareError && <p role="alert" className="shrink-0 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">{shareError}</p>}
-      <div className="relative min-h-0 flex-1 bg-black">
-        {screenShares.length > 0 ? (
-          <div className="absolute inset-0 flex items-center justify-center bg-black">
-            <VideoTrack trackRef={screenShares[0]} className="h-full w-full object-contain" />
-          </div>
-        ) : (
-          <div className="h-full min-h-48">{fallback}</div>
-        )}
-      </div>
-      <p className="shrink-0 border-t border-[#303449] bg-[#171a27] px-3 py-2 text-[10px] leading-4 text-[#929ab8]">
-        {screenShares.length > 0 ? "The admin's screen is being shared with everyone in this Watch room." : isAdmin ? "Start screen share to broadcast your screen to everyone watching." : "Waiting for an Anime Zone admin to start screen sharing. The shared video player is shown until then."}
-      </p>
+  if (screenShares.length === 0) return isAdmin ? (
+    <div className="flex flex-wrap items-center justify-end gap-2 bg-[#10121b] px-3 py-1.5">
+      {shareError && <span role="alert" className="text-[10px] text-rose-300">{shareError}</span>}
+      <button type="button" onClick={() => void toggleScreenShare()} disabled={shareBusy} className="rounded-lg border border-emerald-300/20 bg-emerald-500/10 px-3 py-1.5 text-[10px] font-black text-emerald-200 disabled:opacity-50">{shareBusy ? "Please wait…" : "▣ Go live · Share screen"}</button>
     </div>
-  );
+  ) : null;
+
+  return <div className="relative h-[min(30dvh,220px)] min-h-28 shrink-0 overflow-hidden border-b border-rose-400/20 bg-black sm:h-[min(34dvh,280px)]">
+    <div className="absolute left-3 top-3 z-10 rounded-full bg-rose-600 px-2.5 py-1 text-[9px] font-black tracking-wider text-white shadow-lg">● ADMIN LIVE</div>
+    {isAdmin && <button type="button" onClick={() => void toggleScreenShare()} disabled={shareBusy} className="absolute right-3 top-3 z-10 rounded-lg bg-black/70 px-3 py-2 text-[10px] font-black text-white backdrop-blur disabled:opacity-50">{shareBusy ? "Please wait…" : "■ Stop sharing"}</button>}
+    <VideoTrack trackRef={screenShares[0]} className="h-full w-full object-contain" />
+    {shareError && <p role="alert" className="absolute bottom-2 left-2 rounded bg-black/80 px-2 py-1 text-[10px] text-rose-200">{shareError}</p>}
+  </div>;
 }
 
-function LiveKitBroadcastPanel({ isAdmin, fallback }: { isAdmin: boolean; fallback: ReactNode }) {
+function LiveKitBroadcastPanel({ isAdmin }: { isAdmin: boolean }) {
   const [token, setToken] = useState("");
   const [serverUrl, setServerUrl] = useState("");
   const [connectionError, setConnectionError] = useState("");
@@ -529,41 +619,26 @@ function LiveKitBroadcastPanel({ isAdmin, fallback }: { isAdmin: boolean; fallba
   useEffect(() => {
     let cancelled = false;
     async function connectToLiveKit() {
-      setLoading(true);
-      setConnectionError("");
-      setToken("");
+      setLoading(true); setConnectionError(""); setToken("");
       try {
-        const response = await fetch("/api/livekit/token", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ role: isAdmin ? "publisher" : "viewer" }),
-        });
+        const response = await fetch("/api/livekit/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role: isAdmin ? "publisher" : "viewer" }) });
         const result = await response.json();
-        if (!response.ok) throw new Error(result.error || "Could not connect to the live room.");
+        if (!response.ok) throw new Error(result.error || "Could not connect to the live stream.");
         if (!result.token || !result.serverUrl) throw new Error("LiveKit returned an incomplete connection response.");
-        if (!cancelled) {
-          setToken(result.token);
-          setServerUrl(result.serverUrl);
-        }
+        if (!cancelled) { setToken(result.token); setServerUrl(result.serverUrl); }
       } catch (error) {
         console.error("LiveKit connection setup error:", error);
         if (!cancelled) setConnectionError(error instanceof Error ? error.message : "Could not connect to LiveKit.");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
+      } finally { if (!cancelled) setLoading(false); }
     }
     void connectToLiveKit();
     return () => { cancelled = true; };
   }, [isAdmin, retry]);
 
-  if (loading) return <div className="flex h-full min-h-48 items-center justify-center bg-black px-6 text-center text-sm text-[#a5abc2]">Connecting to Anime Zone live room…</div>;
-  if (!token || !serverUrl) return <div className="flex h-full min-h-48 flex-col items-center justify-center gap-3 bg-black px-6 text-center"><p className="text-sm text-rose-200">{connectionError || "Live room connection is unavailable."}</p><div className="w-full max-w-xl">{fallback}</div><button type="button" onClick={() => setRetry((value) => value + 1)} className="rounded-xl bg-[#8055d6] px-4 py-2 text-xs font-black text-white">Retry live connection</button></div>;
-
-  return (
-    <LiveKitRoom serverUrl={serverUrl} token={token} connect={true} audio={false} video={false} className="flex h-full min-h-0 flex-col" onError={(error) => { console.error("LiveKit room error:", error); setConnectionError(error.message); }}>
-      <LiveKitScreenShareStage isAdmin={isAdmin} fallback={fallback} />
-    </LiveKitRoom>
-  );
+  if (loading || !token || !serverUrl) return isAdmin && !loading && connectionError ? <div className="bg-[#10121b] px-3 py-1 text-right text-[10px] text-rose-300">Live screen share unavailable: {connectionError} <button type="button" onClick={() => setRetry((value) => value + 1)} className="ml-2 underline">Retry</button></div> : null;
+  return <LiveKitRoom serverUrl={serverUrl} token={token} connect={true} audio={false} video={false} className="contents" onError={(error) => { console.error("LiveKit room error:", error); setConnectionError(error.message); }}>
+    <LiveKitScreenShareStage isAdmin={isAdmin} />
+  </LiveKitRoom>;
 }
 
 export default function Home() {
@@ -571,6 +646,25 @@ export default function Home() {
 
   const [screen, setScreen] = useState<Screen>("welcome");
   const [tab, setTab] = useState<Tab>("lobby");
+  const [rolloutNow, setRolloutNow] = useState<number | null>(null);
+  const rolloutEnd = Date.parse("2026-12-01T00:00:00+02:00");
+  const isPreLaunch = rolloutNow !== null && rolloutNow < rolloutEnd;
+  const rolloutRemaining = Math.max(0, rolloutEnd - (rolloutNow ?? Date.now()));
+  const rolloutDays = Math.floor(rolloutRemaining / 86400000);
+  const rolloutHours = Math.floor((rolloutRemaining % 86400000) / 3600000);
+  const rolloutMinutes = Math.floor((rolloutRemaining % 3600000) / 60000);
+  const rolloutSeconds = Math.floor((rolloutRemaining % 60000) / 1000);
+
+  useEffect(() => {
+    const update = () => setRolloutNow(Date.now());
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (isPreLaunch && (tab === "chat" || tab === "watch")) setTab("lobby");
+  }, [isPreLaunch, tab]);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [appInstalled, setAppInstalled] = useState(false);
   const [installMessage, setInstallMessage] = useState("");
@@ -669,18 +763,28 @@ export default function Home() {
   const [announcementSending, setAnnouncementSending] = useState(false);
   const [selectedGlobalMember, setSelectedGlobalMember] = useState<GlobalMessage | null>(null);
 
-  // Shared Watch room
-  const [watchVideoUrl, setWatchVideoUrl] = useState("");
-  const [watchVideoDraft, setWatchVideoDraft] = useState("");
-  const [watchVideoLoading, setWatchVideoLoading] = useState(false);
-  const [watchVideoSaving, setWatchVideoSaving] = useState(false);
-  const [watchVideoError, setWatchVideoError] = useState("");
-  const [watchMessages, setWatchMessages] = useState<WatchMessage[]>([]);
-  const [watchMessagesLoading, setWatchMessagesLoading] = useState(false);
-  const [watchDraft, setWatchDraft] = useState("");
-  const [watchSending, setWatchSending] = useState(false);
-  const [watchChatError, setWatchChatError] = useState("");
-  const watchScrollRef = useRef<HTMLDivElement>(null);
+  // Watch streaming rooms
+  const [watchRooms, setWatchRooms] = useState<WatchRoom[]>([]);
+  const [watchRoomsLoading, setWatchRoomsLoading] = useState(false);
+  const [activeWatchRoom, setActiveWatchRoom] = useState<WatchRoom | null>(null);
+  const [watchRoomMembers, setWatchRoomMembers] = useState<WatchRoomMember[]>([]);
+  const [watchRoomMessages, setWatchRoomMessages] = useState<WatchRoomMessage[]>([]);
+  const [watchRoomMessagesLoading, setWatchRoomMessagesLoading] = useState(false);
+  const [watchRoomDraft, setWatchRoomDraft] = useState("");
+  const [watchRoomSending, setWatchRoomSending] = useState(false);
+  const [watchRoomError, setWatchRoomError] = useState("");
+  const [watchRoomNotice, setWatchRoomNotice] = useState("");
+  const [watchRoomModalOpen, setWatchRoomModalOpen] = useState(false);
+  const [watchRoomNameDraft, setWatchRoomNameDraft] = useState("");
+  const [watchRoomCodeDraft, setWatchRoomCodeDraft] = useState("");
+  const [watchRoomJoinDraft, setWatchRoomJoinDraft] = useState("");
+  const [watchRoomBusy, setWatchRoomBusy] = useState(false);
+  const [watchRoomVideoDraft, setWatchRoomVideoDraft] = useState("");
+  const [watchRoomVideoSaving, setWatchRoomVideoSaving] = useState(false);
+  const [watchRoomVideoError, setWatchRoomVideoError] = useState("");
+  const watchRoomScrollRef = useRef<HTMLDivElement>(null);
+
+  // Shared sticker picker state for DMs, Global and Watch room chat.
   const [stickerPickerTarget, setStickerPickerTarget] = useState<StickerTarget | null>(null);
   const [stickerSending, setStickerSending] = useState(false);
 
@@ -692,25 +796,34 @@ export default function Home() {
   const [suggestionError, setSuggestionError] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
   const [theme, setTheme] = useState<AnimeTheme>("dark");
-  const [globalTheme, setGlobalTheme] = useState<AnimeTheme>("dark");
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [themeSaving, setThemeSaving] = useState(false);
   const [themeMessage, setThemeMessage] = useState("");
+  const [isShadowMonarch, setIsShadowMonarch] = useState(false);
   const [avatarZoomUrl, setAvatarZoomUrl] = useState<string | null>(null);
   const [deletingSuggestionId, setDeletingSuggestionId] = useState<string | null>(null);
   const [deletingGlobalMessageId, setDeletingGlobalMessageId] = useState<string | null>(null);
-  const [deletingWatchMessageId, setDeletingWatchMessageId] = useState<string | null>(null);
   const [notificationEnabled, setNotificationEnabled] = useState(false);
   const [notificationSettingsLoading, setNotificationSettingsLoading] = useState(false);
   const [notificationSettingsError, setNotificationSettingsError] = useState("");
 
   // Monthly community anime theme voting and live site activity.
-  const monthlyAnimeOptions = ["One Piece", "Naruto", "Jujutsu Kaisen", "Demon Slayer", "Solo Leveling", "Attack on Titan", "My Hero Academia", "Black Clover"];
+  const monthlyAnimeOptions = [
+    "One Piece", "Naruto", "Jujutsu Kaisen", "Demon Slayer", "Solo Leveling",
+    "Attack on Titan", "My Hero Academia", "Black Clover", "Bleach", "Dragon Ball",
+    "Classroom of the Elite", "Death Note", "Chainsaw Man", "Spy x Family", "Hunter x Hunter",
+  ];
   const [monthlyVotes, setMonthlyVotes] = useState<{ anime_name: string; votes: number; my_vote: boolean }[]>([]);
   const [monthlyVoteLoading, setMonthlyVoteLoading] = useState(false);
   const [monthlyVoteError, setMonthlyVoteError] = useState("");
   const [siteVisits, setSiteVisits] = useState(0);
   const [onlineNow, setOnlineNow] = useState(0);
+  const [activePeopleOpen, setActivePeopleOpen] = useState(false);
+  const [activePeople, setActivePeople] = useState<ActivePerson[]>([]);
+  const [activePeopleLoading, setActivePeopleLoading] = useState(false);
+  const [animeCovers, setAnimeCovers] = useState<Record<string, string>>({});
+  const monthlyVoteMonthKey = getUpcomingThemeVoteMonthKey();
+  const monthlyVoteMonthLabel = getMonthLabel(monthlyVoteMonthKey);
 
 
   useEffect(() => {
@@ -1574,136 +1687,205 @@ if (insertedMessage?.id) {
     return { type: "invalid", src: "" };
   }
 
-  async function loadWatchVideo() {
-    setWatchVideoLoading(true);
-    setWatchVideoError("");
+  async function loadWatchRooms() {
+    setWatchRoomsLoading(true);
     try {
-      const { data, error: queryError } = await supabase
-        .from("anime_watch_settings")
-        .select("id, video_url, updated_at")
-        .eq("id", true)
-        .maybeSingle();
-      if (queryError) throw queryError;
-      const url = (data as WatchVideoSettings | null)?.video_url || "";
-      setWatchVideoUrl(url);
-      setWatchVideoDraft(url);
-    } catch (err) {
-      console.error("Watch video settings error:", err);
-      setWatchVideoError(err instanceof Error ? err.message : "Could not load the Watch video.");
-    } finally {
-      setWatchVideoLoading(false);
-    }
-  }
-
-  async function saveWatchVideo() {
-    if (!isAdmin || watchVideoSaving) return;
-    const cleanUrl = watchVideoDraft.trim();
-    if (cleanUrl && getWatchEmbed(cleanUrl).type === "invalid") {
-      setWatchVideoError("Enter a valid YouTube, Vimeo, Instagram, TikTok, or direct MP4/WebM/OGG video URL.");
-      return;
-    }
-    setWatchVideoSaving(true);
-    setWatchVideoError("");
-    try {
-      const { error: saveError } = await supabase
-        .from("anime_watch_settings")
-        .upsert({ id: true, video_url: cleanUrl || null, updated_at: new Date().toISOString() }, { onConflict: "id" });
-      if (saveError) throw saveError;
-      setWatchVideoUrl(cleanUrl);
-    } catch (err) {
-      console.error("Watch video save error:", err);
-      setWatchVideoError(err instanceof Error ? err.message : "Could not update the shared video.");
-    } finally {
-      setWatchVideoSaving(false);
-    }
-  }
-
-  async function loadWatchMessages() {
-    setWatchMessagesLoading(true);
-    setWatchChatError("");
-    try {
-      const { data, error: queryError } = await supabase
-        .from("anime_watch_messages")
-        .select("id, user_id, content, created_at")
-        .order("created_at", { ascending: false })
-        .limit(250);
-      if (queryError) throw queryError;
-      const rows = (data ?? []).slice().reverse();
-      const userIds = [...new Set(rows.map((row) => row.user_id))];
-      const [{ data: names, error: namesError }, { data: profiles, error: profilesError }] = userIds.length
-        ? await Promise.all([
-            supabase.from("anime_usernames").select("user_id, username").in("user_id", userIds),
-            supabase.from("anime_profiles").select("user_id, display_name, avatar_url").in("user_id", userIds),
-          ])
-        : [{ data: [], error: null }, { data: [], error: null }];
+      await supabase.rpc("anime_watch_cleanup_rooms");
+      const { data, error } = await supabase.from("anime_watch_rooms").select("id, room_code, name, created_by, video_url, playback_position, is_playing, playback_updated_at, created_at").order("created_at", { ascending: false });
+      if (error) throw error;
+      const rows = data ?? [];
+      if (!rows.length) { setWatchRooms([]); return; }
+      const ids = rows.map((room) => room.id);
+      const creatorIds = [...new Set(rows.map((room) => room.created_by))];
+      const [{ data: members, error: membersError }, { data: names, error: namesError }, { data: profiles, error: profilesError }] = await Promise.all([
+        supabase.from("anime_watch_room_members").select("room_id, user_id").in("room_id", ids),
+        supabase.from("anime_usernames").select("user_id, username").in("user_id", creatorIds),
+        supabase.from("anime_profiles").select("user_id, display_name").in("user_id", creatorIds),
+      ]);
+      if (membersError) throw membersError;
       if (namesError) throw namesError;
       if (profilesError) throw profilesError;
-      setWatchMessages(rows.map((row) => {
-        const name = names?.find((item) => item.user_id === row.user_id);
-        const person = profiles?.find((item) => item.user_id === row.user_id);
-        return {
-          ...row,
-          username: name?.username || "Anime Zone member",
-          display_name: person?.display_name || name?.username || "Anime Zone member",
-          avatar_url: person?.avatar_url || null,
-        };
-      }) as WatchMessage[]);
+      const enrichedRooms = rows.map((room) => {
+        const name = names?.find((item) => item.user_id === room.created_by);
+        const profileRow = profiles?.find((item) => item.user_id === room.created_by);
+        return { ...room, member_count: (members ?? []).filter((member) => member.room_id === room.id).length, creator_username: name?.username || "Anime Zone member", creator_display_name: profileRow?.display_name || name?.username || "Anime Zone member" };
+      }) as WatchRoom[];
+      setWatchRooms(enrichedRooms.filter((room) => room.member_count > 0));
     } catch (err) {
-      console.error("Watch chat load error:", err);
-      setWatchChatError(err instanceof Error ? err.message : "Could not load Watch chat messages.");
-    } finally {
-      setWatchMessagesLoading(false);
-    }
+      console.error("Watch rooms loading error:", err);
+      setWatchRoomError(err instanceof Error ? err.message : "Could not load live rooms. Run the Watch Rooms SQL setup first.");
+    } finally { setWatchRoomsLoading(false); }
   }
 
-  async function sendWatchMessage(event: React.FormEvent<HTMLFormElement>) {
+  async function loadWatchRoomMembers(roomId: string) {
+    try {
+      const { data, error } = await supabase.from("anime_watch_room_members").select("user_id").eq("room_id", roomId);
+      if (error) throw error;
+      const ids = (data ?? []).map((row) => row.user_id);
+      if (!ids.length) {
+        setWatchRoomMembers([]);
+        if (profile?.user_id) { setActiveWatchRoom(null); setWatchRoomMessages([]); setWatchRoomNotice("You were removed from that room."); }
+        return;
+      }
+      const [{ data: names, error: namesError }, { data: profiles, error: profilesError }] = await Promise.all([
+        supabase.from("anime_usernames").select("user_id, username").in("user_id", ids),
+        supabase.from("anime_profiles").select("user_id, display_name, avatar_url").in("user_id", ids),
+      ]);
+      if (namesError) throw namesError;
+      if (profilesError) throw profilesError;
+      const members = ids.map((id) => {
+        const name = names?.find((row) => row.user_id === id);
+        const profileRow = profiles?.find((row) => row.user_id === id);
+        return { user_id: id, username: name?.username || "member", display_name: profileRow?.display_name || name?.username || "Member", avatar_url: profileRow?.avatar_url || null };
+      });
+      setWatchRoomMembers(members);
+      const me = profile?.user_id;
+      if (me && !ids.includes(me)) {
+        setActiveWatchRoom(null);
+        setWatchRoomMessages([]);
+        setWatchRoomNotice("You were removed from that room.");
+      }
+    } catch (err) { console.error("Watch room members error:", err); }
+  }
+
+  async function loadWatchRoomMessages(roomId: string) {
+    setWatchRoomMessagesLoading(true);
+    try {
+      const { data, error } = await supabase.from("anime_watch_room_messages").select("id, room_id, user_id, content, created_at").eq("room_id", roomId).order("created_at", { ascending: true }).limit(250);
+      if (error) throw error;
+      const rows = data ?? [];
+      const ids = [...new Set(rows.map((row) => row.user_id))];
+      const [{ data: names, error: namesError }, { data: profiles, error: profilesError }] = ids.length ? await Promise.all([
+        supabase.from("anime_usernames").select("user_id, username").in("user_id", ids),
+        supabase.from("anime_profiles").select("user_id, display_name, avatar_url").in("user_id", ids),
+      ]) : [{ data: [], error: null }, { data: [], error: null }];
+      if (namesError) throw namesError;
+      if (profilesError) throw profilesError;
+      setWatchRoomMessages(rows.map((row) => {
+        const name = names?.find((item) => item.user_id === row.user_id);
+        const person = profiles?.find((item) => item.user_id === row.user_id);
+        return { ...row, username: name?.username || "member", display_name: person?.display_name || name?.username || "Member", avatar_url: person?.avatar_url || null };
+      }) as WatchRoomMessage[]);
+    } catch (err) { setWatchRoomError(err instanceof Error ? err.message : "Could not load room chat."); }
+    finally { setWatchRoomMessagesLoading(false); }
+  }
+
+  async function enterWatchRoom(roomIdOrCode: string) {
+    if (watchRoomBusy) return;
+    setWatchRoomBusy(true);
+    setWatchRoomError("");
+    try {
+      const input = roomIdOrCode.trim();
+      let roomId: string | null = null;
+      let roomCode: string | null = null;
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input)) roomId = input;
+      else if (/^https?:\/\//i.test(input)) {
+        const parsed = new URL(input);
+        roomId = parsed.searchParams.get("watchRoom");
+        if (!roomId) throw new Error("That invite link does not contain a Watch room.");
+      } else roomCode = input.toUpperCase();
+      const { data, error } = await supabase.rpc("anime_watch_join_room", { p_room_id: roomId, p_room_code: roomCode });
+      if (error) throw error;
+      const joinedId = (data as string) || roomId;
+      if (!joinedId) throw new Error("Could not enter the room.");
+      const { data: room, error: roomError } = await supabase.from("anime_watch_rooms").select("id, room_code, name, created_by, video_url, playback_position, is_playing, playback_updated_at, created_at").eq("id", joinedId).single();
+      if (roomError) throw roomError;
+      const [{ data: name }, { data: creator }] = await Promise.all([
+        supabase.from("anime_usernames").select("username").eq("user_id", room.created_by).maybeSingle(),
+        supabase.from("anime_profiles").select("display_name").eq("user_id", room.created_by).maybeSingle(),
+      ]);
+      const active = { ...room, member_count: 0, creator_username: name?.username || "Anime Zone member", creator_display_name: creator?.display_name || name?.username || "Anime Zone member" } as WatchRoom;
+      setActiveWatchRoom(active);
+      setWatchRoomVideoDraft(room.video_url || "");
+      setWatchRoomNotice("");
+      setWatchRoomMessages([]);
+      await Promise.all([loadWatchRooms(), loadWatchRoomMembers(joinedId), loadWatchRoomMessages(joinedId)]);
+      window.history.replaceState({}, "", `${window.location.pathname}${window.location.hash}`);
+    } catch (err) { setWatchRoomError(err instanceof Error ? err.message : "Could not join that room."); }
+    finally { setWatchRoomBusy(false); }
+  }
+
+  async function createWatchRoom(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const content = watchDraft.trim();
-    if (!content || watchSending) return;
-    setWatchSending(true);
-    setWatchChatError("");
+    if (watchRoomBusy) return;
+    setWatchRoomBusy(true);
+    setWatchRoomError("");
+    try {
+      const { data, error } = await supabase.rpc("anime_watch_create_room", { p_name: watchRoomNameDraft.trim(), p_code: watchRoomCodeDraft.trim().toUpperCase() });
+      if (error) throw error;
+      const roomId = data as string;
+      const { data: room, error: roomError } = await supabase.from("anime_watch_rooms").select("id, room_code, name, created_by, video_url, playback_position, is_playing, playback_updated_at, created_at").eq("id", roomId).single();
+      if (roomError) throw roomError;
+      setWatchRoomModalOpen(false);
+      setWatchRoomNameDraft("");
+      setWatchRoomCodeDraft("");
+      setActiveWatchRoom({ ...room, member_count: 1, creator_username: username || "You", creator_display_name: profile?.display_name || username || "You" } as WatchRoom);
+      setWatchRoomVideoDraft("");
+      await Promise.all([loadWatchRooms(), loadWatchRoomMembers(roomId), loadWatchRoomMessages(roomId)]);
+    } catch (err) { setWatchRoomError(err instanceof Error ? err.message : "Could not create the room. Check that the room code is unique."); }
+    finally { setWatchRoomBusy(false); }
+  }
+
+  async function leaveWatchRoom() {
+    if (!activeWatchRoom || watchRoomBusy) return;
+    setWatchRoomBusy(true);
+    const roomId = activeWatchRoom.id;
+    try {
+      const { error } = await supabase.rpc("anime_watch_leave_room", { p_room_id: roomId });
+      if (error) throw error;
+      setActiveWatchRoom(null);
+      setWatchRoomMessages([]);
+      setWatchRoomMembers([]);
+      setWatchRoomNotice("");
+      await loadWatchRooms();
+      window.history.replaceState({}, "", `${window.location.pathname}${window.location.hash}`);
+    } catch (err) { setWatchRoomError(err instanceof Error ? err.message : "Could not leave the room."); }
+    finally { setWatchRoomBusy(false); }
+  }
+
+  async function sendWatchRoomMessage(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const content = watchRoomDraft.trim();
+    if (!content || !activeWatchRoom || watchRoomSending) return;
+    setWatchRoomSending(true);
     try {
       const { data: auth, error: authError } = await supabase.auth.getUser();
       if (authError) throw authError;
-      if (!auth.user) throw new Error("Please sign in to use Watch chat.");
-      const { error: insertError } = await supabase
-        .from("anime_watch_messages")
-        .insert({ user_id: auth.user.id, content });
-      if (insertError) throw insertError;
-      setWatchDraft("");
-      await loadWatchMessages();
-    } catch (err) {
-      console.error("Watch chat send error:", err);
-      setWatchChatError(err instanceof Error ? err.message : "Could not send your Watch message.");
-    } finally {
-      setWatchSending(false);
-    }
+      if (!auth.user) throw new Error("Sign in to chat in this room.");
+      const { error } = await supabase.from("anime_watch_room_messages").insert({ room_id: activeWatchRoom.id, user_id: auth.user.id, content });
+      if (error) throw error;
+      setWatchRoomDraft("");
+      await loadWatchRoomMessages(activeWatchRoom.id);
+    } catch (err) { setWatchRoomError(err instanceof Error ? err.message : "Could not send your message."); }
+    finally { setWatchRoomSending(false); }
   }
 
-  async function deleteWatchMessage(messageId: string) {
-    if (!isAdmin || deletingWatchMessageId) return;
-    if (!window.confirm("Delete this Watch Chat message? This cannot be undone.")) return;
-
-    setDeletingWatchMessageId(messageId);
-    setWatchChatError("");
+  async function saveWatchRoomVideo() {
+    if (!activeWatchRoom || watchRoomVideoSaving) return;
+    const url = watchRoomVideoDraft.trim();
+    if (url && getWatchEmbed(url).type === "invalid") { setWatchRoomVideoError("Paste a supported YouTube, TikTok, Instagram, Vimeo or direct MP4/WebM/OGG URL."); return; }
+    setWatchRoomVideoSaving(true);
+    setWatchRoomVideoError("");
     try {
-      const { data: adminResult, error: adminCheckError } = await supabase.rpc("anime_is_admin");
-      if (adminCheckError) throw adminCheckError;
-      if (adminResult !== true) throw new Error("Only Anime Zone admins can delete Watch Chat messages.");
+      const { error } = await supabase.from("anime_watch_rooms").update({ video_url: url || null, playback_position: 0, is_playing: false, playback_updated_at: new Date().toISOString() }).eq("id", activeWatchRoom.id);
+      if (error) throw error;
+      setActiveWatchRoom((current) => current ? { ...current, video_url: url || null, playback_position: 0, is_playing: false, playback_updated_at: new Date().toISOString() } : current);
+      await loadWatchRooms();
+    } catch (err) { setWatchRoomVideoError(err instanceof Error ? err.message : "Could not update the stream link."); }
+    finally { setWatchRoomVideoSaving(false); }
+  }
 
-      const { error: deleteError } = await supabase
-        .from("anime_watch_messages")
-        .delete()
-        .eq("id", messageId);
-      if (deleteError) throw deleteError;
-
-      setWatchMessages((current) => current.filter((message) => message.id !== messageId));
-    } catch (err) {
-      console.error("Watch message deletion error:", err);
-      setWatchChatError(err instanceof Error ? err.message : "Could not delete this Watch Chat message.");
-    } finally {
-      setDeletingWatchMessageId(null);
-    }
+  async function moderateWatchRoomMember(userId: string, action: "kick" | "ban") {
+    if (!activeWatchRoom || watchRoomBusy || userId === activeWatchRoom.created_by) return;
+    const label = action === "kick" ? "temporarily kick this member for 10 minutes" : "ban this member until the room closes";
+    if (!window.confirm(`Are you sure you want to ${label}?`)) return;
+    setWatchRoomBusy(true);
+    try {
+      const { error } = await supabase.rpc("anime_watch_moderate_member", { p_room_id: activeWatchRoom.id, p_user_id: userId, p_action: action });
+      if (error) throw error;
+      await Promise.all([loadWatchRoomMembers(activeWatchRoom.id), loadWatchRooms()]);
+    } catch (err) { setWatchRoomError(err instanceof Error ? err.message : "Could not moderate that member."); }
+    finally { setWatchRoomBusy(false); }
   }
 
   async function sendAnimeZoneSticker(url: string, target: StickerTarget) {
@@ -1740,16 +1922,17 @@ if (insertedMessage?.id) {
         setGlobalReplyTo(null);
         await loadGlobalMessages();
       } else {
-        const { error: insertError } = await supabase.from("anime_watch_messages").insert({ user_id: auth.user.id, content });
+        if (!activeWatchRoom) throw new Error("Join a Watch room before sending a sticker.");
+        const { error: insertError } = await supabase.from("anime_watch_room_messages").insert({ room_id: activeWatchRoom.id, user_id: auth.user.id, content });
         if (insertError) throw insertError;
-        await loadWatchMessages();
+        await loadWatchRoomMessages(activeWatchRoom.id);
       }
       setStickerPickerTarget(null);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not send sticker.";
       if (target === "dm") setChatError(message);
       else if (target === "global") setGlobalError(message);
-      else setWatchChatError(message);
+      else setWatchRoomError(message);
     } finally {
       setStickerSending(false);
     }
@@ -1782,32 +1965,58 @@ if (insertedMessage?.id) {
 
   useEffect(() => {
     if (screen !== "lobby" || tab !== "watch") return;
-    void loadWatchVideo();
-    void loadWatchMessages();
+    void loadWatchRooms();
     const channel = supabase
-      .channel("anime-zone-watch-live")
-      .on("postgres_changes", { event: "*", schema: "public", table: "anime_watch_messages" }, () => {
-        void loadWatchMessages();
+      .channel("anime-zone-watch-rooms-live")
+      .on("postgres_changes", { event: "*", schema: "public", table: "anime_watch_rooms" }, (payload) => {
+        void loadWatchRooms();
+        const row = payload.new as Partial<WatchRoom>;
+        if (activeWatchRoom && row.id === activeWatchRoom.id) setActiveWatchRoom((current) => current ? { ...current, name: row.name || current.name, video_url: row.video_url ?? current.video_url, playback_position: row.playback_position ?? current.playback_position, is_playing: row.is_playing ?? current.is_playing, playback_updated_at: row.playback_updated_at ?? current.playback_updated_at } : current);
       })
-      .on("postgres_changes", { event: "*", schema: "public", table: "anime_watch_settings" }, () => {
-        void loadWatchVideo();
+      .on("postgres_changes", { event: "*", schema: "public", table: "anime_watch_room_members" }, () => {
+        void loadWatchRooms();
+        if (activeWatchRoom) void loadWatchRoomMembers(activeWatchRoom.id);
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "anime_watch_room_messages" }, (payload) => {
+        if (activeWatchRoom && (payload.new as { room_id?: string })?.room_id === activeWatchRoom.id) void loadWatchRoomMessages(activeWatchRoom.id);
       })
       .subscribe();
     const timer = window.setInterval(() => {
-      void loadWatchMessages();
-      void loadWatchVideo();
-    }, 30000);
-    return () => {
-      window.clearInterval(timer);
-      void supabase.removeChannel(channel);
-    };
+      void loadWatchRooms();
+      if (activeWatchRoom) {
+        void loadWatchRoomMembers(activeWatchRoom.id);
+        void loadWatchRoomMessages(activeWatchRoom.id);
+      }
+    }, 12000);
+    return () => { window.clearInterval(timer); void supabase.removeChannel(channel); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen, tab]);
+  }, [screen, tab, activeWatchRoom?.id]);
 
   useEffect(() => {
-    const element = watchScrollRef.current;
+    const element = watchRoomScrollRef.current;
     if (element) element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
-  }, [watchMessages]);
+  }, [watchRoomMessages]);
+
+  useEffect(() => {
+    if (!activeWatchRoom || screen !== "lobby" || tab !== "watch") return;
+    const roomId = activeWatchRoom.id;
+    const ping = () => { void supabase.rpc("anime_watch_heartbeat_room", { p_room_id: roomId }); };
+    ping();
+    const timer = window.setInterval(ping, 20000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeWatchRoom?.id, screen, tab]);
+
+  useEffect(() => {
+    if (screen === "lobby" && new URLSearchParams(window.location.search).has("watchRoom")) setTab("watch");
+  }, [screen]);
+
+  useEffect(() => {
+    if (screen !== "lobby" || tab !== "watch" || activeWatchRoom) return;
+    const roomId = new URLSearchParams(window.location.search).get("watchRoom");
+    if (roomId) void enterWatchRoom(roomId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, tab, activeWatchRoom?.id]);
 
   async function loadAnnouncements() {
     try {
@@ -1817,7 +2026,28 @@ if (insertedMessage?.id) {
         .order("created_at", { ascending: false })
         .limit(5);
       if (queryError) throw queryError;
-      setAnnouncements((data ?? []) as Announcement[]);
+      const rows = (data ?? []) as Announcement[];
+      if (rows.length === 0) {
+        setAnnouncements([]);
+        return;
+      }
+      const adminIds = [...new Set(rows.map((row) => row.created_by))];
+      const [{ data: profiles, error: profilesError }, { data: usernames, error: usernamesError }] = await Promise.all([
+        supabase.from("anime_profiles").select("user_id, display_name, avatar_url").in("user_id", adminIds),
+        supabase.from("anime_usernames").select("user_id, username").in("user_id", adminIds),
+      ]);
+      if (profilesError) throw profilesError;
+      if (usernamesError) throw usernamesError;
+      setAnnouncements(rows.map((row) => {
+        const profileRow = profiles?.find((person) => person.user_id === row.created_by);
+        const usernameRow = usernames?.find((person) => person.user_id === row.created_by);
+        return {
+          ...row,
+          admin_username: usernameRow?.username || "admin",
+          admin_display_name: profileRow?.display_name || null,
+          admin_avatar_url: profileRow?.avatar_url || null,
+        };
+      }));
     } catch (err) {
       console.error("Announcement load error:", err);
       setAnnouncements([]);
@@ -1917,87 +2147,27 @@ if (insertedMessage?.id) {
   async function loadAnimeTheme() {
     try {
       const { data: auth } = await supabase.auth.getUser();
-      if (!auth.user) return;
-      const [{ data: globalRow, error: globalError }, { data: personalRow, error: personalError }] = await Promise.all([
-        supabase.from("anime_zone_settings").select("global_theme").eq("id", true).maybeSingle(),
-        supabase.from("anime_member_preferences").select("theme_override").eq("user_id", auth.user.id).maybeSingle(),
-      ]);
-      if (globalError) throw globalError;
-      if (personalError) throw personalError;
-      const nextGlobal = validAnimeTheme(globalRow?.global_theme) ? globalRow.global_theme : "dark";
-      const personal = personalRow?.theme_override;
-      setGlobalTheme(nextGlobal);
-      setTheme(validAnimeTheme(personal) ? personal : nextGlobal);
+      const local = window.localStorage.getItem("az_theme_local");
+      if (validAnimeTheme(local)) { setTheme(local); return; }
+      if (!auth.user) { setTheme("dark"); return; }
+      const { data, error } = await supabase.from("anime_member_preferences").select("theme_override").eq("user_id", auth.user.id).maybeSingle();
+      if (error) throw error;
+      setTheme(validAnimeTheme(data?.theme_override) ? data.theme_override : "dark");
     } catch (err) {
-      console.warn("Theme settings could not be loaded:", err);
-      try {
-        const saved = window.localStorage.getItem("az_theme_local");
-        if (validAnimeTheme(saved)) setTheme(saved);
-      } catch { /* local theme fallback is optional */ }
+      console.warn("Personal theme could not be loaded:", err);
+      try { const local = window.localStorage.getItem("az_theme_local"); if (validAnimeTheme(local)) setTheme(local); } catch {}
     }
   }
 
   async function savePersonalTheme(nextTheme: AnimeTheme) {
     setThemeSaving(true);
     setThemeMessage("");
+    setTheme(nextTheme);
     try {
-      const { data: auth, error: authError } = await supabase.auth.getUser();
-      if (authError) throw authError;
-      if (!auth.user) throw new Error("Please sign in again.");
-      const { error: saveError } = await supabase.from("anime_member_preferences").upsert({
-        user_id: auth.user.id, theme_override: nextTheme, updated_at: new Date().toISOString(),
-      }, { onConflict: "user_id" });
-      if (saveError) throw saveError;
-      setTheme(nextTheme);
-      try { window.localStorage.setItem("az_theme_local", nextTheme); } catch { /* optional */ }
-      setThemeMessage("Your theme is saved on your account.");
-    } catch (err) {
-      setThemeMessage(err instanceof Error ? err.message : "Could not save your theme.");
-    } finally {
-      setThemeSaving(false);
-    }
-  }
-
-  async function followCommunityTheme() {
-    setThemeSaving(true);
-    setThemeMessage("");
-    try {
-      const { data: auth, error: authError } = await supabase.auth.getUser();
-      if (authError) throw authError;
-      if (!auth.user) throw new Error("Please sign in again.");
-      const { error: saveError } = await supabase.from("anime_member_preferences").upsert({
-        user_id: auth.user.id, theme_override: null, updated_at: new Date().toISOString(),
-      }, { onConflict: "user_id" });
-      if (saveError) throw saveError;
-      setTheme(globalTheme);
-      try { window.localStorage.removeItem("az_theme_local"); } catch { /* optional */ }
-      setThemeMessage("You're now following the Anime Zone default theme.");
-    } catch (err) {
-      setThemeMessage(err instanceof Error ? err.message : "Could not reset your theme.");
-    } finally {
-      setThemeSaving(false);
-    }
-  }
-
-  async function saveGlobalTheme(nextTheme: AnimeTheme) {
-    if (!isAdmin || themeSaving) return;
-    setThemeSaving(true);
-    setThemeMessage("");
-    try {
-      const { data: auth, error: authError } = await supabase.auth.getUser();
-      if (authError) throw authError;
-      if (!auth.user) throw new Error("Please sign in again.");
-      const { error: saveError } = await supabase.from("anime_zone_settings").update({
-        global_theme: nextTheme, updated_by: auth.user.id, updated_at: new Date().toISOString(),
-      }).eq("id", true);
-      if (saveError) throw saveError;
-      setGlobalTheme(nextTheme);
-      // An admin without a personal override follows the new community theme.
-      const { data: preference } = await supabase.from("anime_member_preferences").select("theme_override").eq("user_id", auth.user.id).maybeSingle();
-      if (!validAnimeTheme(preference?.theme_override)) setTheme(nextTheme);
-      setThemeMessage("The Anime Zone default theme has been updated for everyone.");
-    } catch (err) {
-      setThemeMessage(err instanceof Error ? err.message : "Could not update the community theme.");
+      window.localStorage.setItem("az_theme_local", nextTheme);
+      setThemeMessage("Your theme is saved on this device only.");
+    } catch {
+      setThemeMessage("Theme changed for this session, but this browser could not save it.");
     } finally {
       setThemeSaving(false);
     }
@@ -2006,14 +2176,23 @@ if (insertedMessage?.id) {
   useEffect(() => {
     if (screen !== "lobby") return;
     void loadAnimeTheme();
-    const channel = supabase.channel("anime-zone-theme-live")
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "anime_zone_settings" }, () => { void loadAnimeTheme(); })
-      .subscribe();
-    // Poll as a fallback for projects where Realtime is not enabled for this table.
-    const timer = window.setInterval(() => { void loadAnimeTheme(); }, 30000);
-    return () => { window.clearInterval(timer); void supabase.removeChannel(channel); };
+    // Personal theme only; there is no community-wide theme control.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen]);
+
+  useEffect(() => {
+    if (!profile?.user_id || screen !== "lobby") { setIsShadowMonarch(false); return; }
+    let active = true;
+    const refreshMonarch = async () => {
+      const { data, error } = await supabase.rpc("anime_leaderboard_get", { p_category: "az" });
+      if (!active || error) return;
+      const leader = Array.isArray(data) ? data.find((row: { rank?: number }) => row.rank === 1) : null;
+      setIsShadowMonarch(Boolean(leader && leader.user_id === profile.user_id));
+    };
+    void refreshMonarch();
+    const timer = window.setInterval(() => void refreshMonarch(), 30000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [supabase, profile?.user_id, screen]);
 
   async function refreshAdminStatus() {
     try {
@@ -2147,7 +2326,7 @@ if (insertedMessage?.id) {
   async function loadMonthlyVotes() {
     setMonthlyVoteLoading(true); setMonthlyVoteError("");
     try {
-      const monthKey = getSouthAfricaMonthKey();
+      const monthKey = monthlyVoteMonthKey;
       const { data, error: voteError } = await supabase.from("anime_monthly_theme_votes").select("anime_name,user_id").eq("month_key", monthKey);
       if (voteError) throw voteError;
       const { data: auth } = await supabase.auth.getUser();
@@ -2163,7 +2342,8 @@ if (insertedMessage?.id) {
       if (authError) throw authError;
       if (!auth.user) throw new Error("Sign in again to vote.");
       if (!monthlyAnimeOptions.includes(animeName)) throw new Error("That anime is not in this month's voting list.");
-      const monthKey = getSouthAfricaMonthKey();
+      const monthKey = monthlyVoteMonthKey;
+      if (animeName === "Solo Leveling") throw new Error("Solo Leveling is already the December theme.");
       const { error: upsertError } = await supabase.from("anime_monthly_theme_votes").upsert({ month_key: monthKey, user_id: auth.user.id, anime_name: animeName }, { onConflict: "month_key,user_id" });
       if (upsertError) throw upsertError;
       await loadMonthlyVotes();
@@ -2183,6 +2363,43 @@ if (insertedMessage?.id) {
     } catch (err) { console.warn("Site activity is not configured yet:", err); }
   }
 
+  async function loadActivePeople() {
+    setActivePeopleLoading(true);
+    try {
+      const cutoff = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+      const { data: profiles, error: profilesError } = await supabase
+        .from("anime_profiles")
+        .select("user_id, display_name, avatar_url, last_seen_at")
+        .gte("last_seen_at", cutoff)
+        .order("last_seen_at", { ascending: false })
+        .limit(100);
+      if (profilesError) throw profilesError;
+      const profileRows = profiles || [];
+      if (profileRows.length === 0) {
+        setActivePeople([]);
+        return;
+      }
+      const ids = profileRows.map((person) => person.user_id);
+      const { data: usernames, error: usernamesError } = await supabase
+        .from("anime_usernames")
+        .select("user_id, username")
+        .in("user_id", ids);
+      if (usernamesError) throw usernamesError;
+      setActivePeople(profileRows.map((person) => ({
+        user_id: person.user_id,
+        username: usernames?.find((entry) => entry.user_id === person.user_id)?.username || "member",
+        display_name: person.display_name || null,
+        avatar_url: person.avatar_url || null,
+        last_seen_at: person.last_seen_at || null,
+      })));
+    } catch (err) {
+      console.error("Active people load error:", err);
+      setActivePeople([]);
+    } finally {
+      setActivePeopleLoading(false);
+    }
+  }
+
   useEffect(() => {
     if (screen !== "lobby") return;
     void refreshSiteActivity();
@@ -2192,12 +2409,46 @@ if (insertedMessage?.id) {
   }, [screen]);
 
   useEffect(() => {
-    if (screen === "lobby" && tab === "lobby") {
-      void loadMonthlyVotes();
-      void loadAnnouncements();
-    }
+    if (screen !== "lobby" || tab !== "lobby") return;
+    let cancelled = false;
+    const aliases = monthlyAnimeOptions.map((name, index) => `anime${index}: Media(search: ${JSON.stringify(name)}, type: ANIME) { coverImage { medium } }`).join("\n");
+    void fetch("https://graphql.anilist.co", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ query: `query { ${aliases} }` }),
+    }).then(async (response) => {
+      if (!response.ok) throw new Error("Anime cover lookup failed");
+      const payload = await response.json();
+      if (cancelled) return;
+      const covers: Record<string, string> = {};
+      monthlyAnimeOptions.forEach((name, index) => {
+        const image = payload?.data?.[`anime${index}`]?.coverImage?.medium;
+        if (typeof image === "string") covers[name] = image;
+      });
+      setAnimeCovers(covers);
+    }).catch((error) => console.warn("Anime cover lookup unavailable:", error));
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen, tab]);
+
+  useEffect(() => {
+    if (screen !== "lobby" || tab !== "lobby") return;
+    void loadMonthlyVotes();
+    void loadAnnouncements();
+    const channel = supabase.channel("anime-zone-lobby-live")
+      .on("postgres_changes", { event: "*", schema: "public", table: "anime_announcements" }, () => { void loadAnnouncements(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "anime_monthly_theme_votes" }, () => { void loadMonthlyVotes(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "anime_suggestions" }, () => { void loadSuggestions(); })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "anime_profiles" }, () => { void loadAnnouncements(); void loadSuggestions(); })
+      .subscribe();
+    const timer = window.setInterval(() => {
+      void loadMonthlyVotes();
+      void loadAnnouncements();
+      void loadSuggestions();
+    }, 45000);
+    return () => { window.clearInterval(timer); void supabase.removeChannel(channel); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, tab, monthlyVoteMonthKey]);
 
   // Admin privileges are verified by Supabase for the current authenticated user.
   useEffect(() => {
@@ -2907,25 +3158,46 @@ if (insertedMessage?.id) {
   }
 
   return (
-    <main data-az-theme={theme} className={`az-theme-root relative min-h-screen overflow-hidden pb-24 text-[#f4f5fb] ${tab === "lobby" ? "bg-black before:content-none" : "bg-[#11131d] before:pointer-events-none before:fixed before:inset-0 before:bg-[radial-gradient(ellipse_at_10%_0%,rgba(75,55,130,0.22),transparent_35%),radial-gradient(ellipse_at_90%_35%,rgba(8,90,120,0.16),transparent_35%)] before:content-['']"}`} style={tab === "lobby" ? { backgroundColor: "#000000" } : undefined}>
+    <main data-az-theme={theme} className="az-theme-root relative min-h-screen overflow-hidden pb-24 text-[#f4f5fb]">
       {screen === "lobby" && tab !== "lobby" && <NotificationPrompt />}
-      {theme === "snow-blue" && (tab === "chat" || tab === "global") && <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-40 overflow-hidden">{Array.from({ length: 42 }, (_, index) => <span key={index} className="az-snowflake" style={{ left: `${(index * 37) % 100}%`, fontSize: `${8 + (index % 5) * 3}px`, animationDuration: `${7 + (index % 9) * 1.35}s`, animationDelay: `${-((index * 1.7) % 18)}s`, opacity: 0.35 + (index % 5) * 0.12 }}>❄</span>)}</div>}
+      {theme === "snow-blue" && <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-[25] overflow-hidden">{Array.from({ length: 54 }, (_, index) => <span key={index} className="az-snowflake" style={{ left: `${(index * 37) % 100}%`, fontSize: `${8 + (index % 5) * 3}px`, animationDuration: `${7 + (index % 9) * 1.35}s`, animationDelay: `${-((index * 1.7) % 18)}s`, opacity: 0.35 + (index % 5) * 0.12 }}>❄</span>)}</div>}
+      {theme === "rain" && <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-[25] overflow-hidden">{Array.from({ length: 72 }, (_, index) => <span key={index} className="az-raindrop" style={{ left: `${(index * 29) % 100}%`, animationDuration: `${0.65 + (index % 7) * 0.12}s`, animationDelay: `${-((index * 0.37) % 2.5)}s`, opacity: 0.25 + (index % 4) * 0.12 }} />)}</div>}
       <style>{`
-        .az-theme-root { transition: background-color .2s ease, color .2s ease; }
+        .az-theme-root { transition: background-color .2s ease, color .2s ease; background:#11131d; color:#f4f5fb; }
         @keyframes az-message-in { from { opacity:0; transform:translateY(5px) scale(.99); } to { opacity:1; transform:translateY(0) scale(1); } }
         @keyframes az-snow-fall { 0% { transform:translate3d(0,-8vh,0) rotate(0deg); opacity:0; } 10% { opacity:.85; } 90% { opacity:.75; } 100% { transform:translate3d(35px,108vh,0) rotate(360deg); opacity:0; } }
-        .az-snowflake { position:fixed; top:-8vh; z-index:40; pointer-events:none; color:rgba(210,238,255,.9); text-shadow:0 0 8px rgba(125,211,252,.55); animation-name:az-snow-fall; animation-timing-function:linear; animation-iteration-count:infinite; user-select:none; }
-        @media (prefers-reduced-motion: reduce) { .az-snowflake { animation:none; display:none; } }
+        .az-snowflake { position:fixed; top:-8vh; z-index:25; pointer-events:none; color:rgba(105,195,255,.98); text-shadow:0 0 9px rgba(56,189,248,.95),0 0 18px rgba(37,99,235,.65); animation:az-snow-fall linear infinite; user-select:none; }
+        @keyframes az-rain-fall { from { transform:translate3d(0,-12vh,0); } to { transform:translate3d(-18px,112vh,0); } }
+        .az-raindrop { position:fixed; top:-14vh; height:34px; width:1px; background:linear-gradient(to bottom,transparent,rgba(125,190,255,.8)); box-shadow:0 0 4px rgba(96,165,250,.35); animation:az-rain-fall linear infinite; }
+        @media (prefers-reduced-motion: reduce) { .az-snowflake,.az-raindrop { animation:none; display:none; } }
+        .az-theme-root[data-az-theme="dark"] { background:#11131d; color:#f4f5fb; }
         .az-theme-root[data-az-theme="light"] { background:#f4f6fb; color:#20243a; }
         .az-theme-root[data-az-theme="neon-blue"] { background:#061321; color:#e0f5ff; }
         .az-theme-root[data-az-theme="neon-purple"] { background:#160d25; color:#f4eaff; }
         .az-theme-root[data-az-theme="snow-blue"] { background:#eaf7ff; color:#15314a; }
-        .az-theme-root[data-az-theme="light"] .bg-\[\#1c2030\], .az-theme-root[data-az-theme="light"] .bg-\[\#171a27\], .az-theme-root[data-az-theme="light"] .bg-\[\#202437\] { background-color:#fff !important; }
-        .az-theme-root[data-az-theme="snow-blue"] .bg-\[\#1c2030\], .az-theme-root[data-az-theme="snow-blue"] .bg-\[\#171a27\], .az-theme-root[data-az-theme="snow-blue"] .bg-\[\#202437\] { background-color:#dff2ff !important; }
-        .az-theme-root[data-az-theme="neon-blue"] .bg-\[\#1c2030\], .az-theme-root[data-az-theme="neon-blue"] .bg-\[\#171a27\] { background-color:#0b2238 !important; box-shadow:0 0 18px #0ea5e933; }
-        .az-theme-root[data-az-theme="neon-purple"] .bg-\[\#1c2030\], .az-theme-root[data-az-theme="neon-purple"] .bg-\[\#171a27\] { background-color:#26143b !important; box-shadow:0 0 18px #a855f733; }
-        .az-theme-root[data-az-theme="light"] button.text-white, .az-theme-root[data-az-theme="snow-blue"] button.text-white { color:#fff !important; }
-        .az-theme-root[data-az-theme="light"] .text-\[\#a5abc2\], .az-theme-root[data-az-theme="snow-blue"] .text-\[\#a5abc2\], .az-theme-root[data-az-theme="light"] .text-\[\#929ab8\], .az-theme-root[data-az-theme="snow-blue"] .text-\[\#929ab8\] { color:#536b82 !important; }
+        .az-theme-root[data-az-theme="rain"] { background:#101a2a; color:#e7f1ff; }
+        .az-theme-root[data-az-theme="light"] [class*="bg-[#"] { background-color:#fff !important; border-color:#d8e0ec !important; }
+        .az-theme-root[data-az-theme="snow-blue"] [class*="bg-[#"] { background-color:#e5f4ff !important; border-color:#b7d9f2 !important; }
+        .az-theme-root[data-az-theme="rain"] [class*="bg-[#"] { background-color:#17263a !important; border-color:#344a66 !important; }
+        .az-theme-root[data-az-theme="neon-blue"] [class*="bg-[#"] { background-color:#0b2238 !important; }
+        .az-theme-root[data-az-theme="neon-purple"] [class*="bg-[#"] { background-color:#26143b !important; }
+        .az-theme-root[data-az-theme="light"] .text-white:not(button), .az-theme-root[data-az-theme="snow-blue"] .text-white:not(button) { color:#243449 !important; }
+        .az-theme-root[data-az-theme="light"] button.text-white, .az-theme-root[data-az-theme="light"] button .text-white,
+        .az-theme-root[data-az-theme="snow-blue"] button.text-white, .az-theme-root[data-az-theme="snow-blue"] button .text-white { color:#fff !important; }
+        .az-theme-root[data-az-theme="light"] [class*="bg-gradient-to-b"], .az-theme-root[data-az-theme="light"] [class*="bg-gradient-to-r"] { background-image:none !important; background-color:#fff !important; }
+        .az-theme-root[data-az-theme="snow-blue"] [class*="bg-gradient-to-b"], .az-theme-root[data-az-theme="snow-blue"] [class*="bg-gradient-to-r"] { background-image:none !important; background-color:#e5f4ff !important; }
+        .az-theme-root[data-az-theme="light"] nav button[class*="bg-[#30334d]"], .az-theme-root[data-az-theme="snow-blue"] nav button[class*="bg-[#30334d]"] { background:#dbeafe !important; color:#1e3a5f !important; }
+
+        .az-theme-root[data-az-theme="light"] .text-slate-400, .az-theme-root[data-az-theme="light"] .text-slate-500, .az-theme-root[data-az-theme="light"] .text-slate-600,
+        .az-theme-root[data-az-theme="light"] .text-\[\#a5abc2\], .az-theme-root[data-az-theme="light"] .text-\[\#929ab8\], .az-theme-root[data-az-theme="light"] .text-\[\#858da8\], .az-theme-root[data-az-theme="light"] .text-\[\#737c9a\] { color:#536579 !important; }
+        .az-theme-root[data-az-theme="snow-blue"] .text-slate-400, .az-theme-root[data-az-theme="snow-blue"] .text-slate-500, .az-theme-root[data-az-theme="snow-blue"] .text-slate-600,
+        .az-theme-root[data-az-theme="snow-blue"] .text-\[\#a5abc2\], .az-theme-root[data-az-theme="snow-blue"] .text-\[\#929ab8\], .az-theme-root[data-az-theme="snow-blue"] .text-\[\#858da8\], .az-theme-root[data-az-theme="snow-blue"] .text-\[\#737c9a\] { color:#49657f !important; }
+        .az-theme-root[data-az-theme="light"] input, .az-theme-root[data-az-theme="light"] textarea, .az-theme-root[data-az-theme="light"] select,
+        .az-theme-root[data-az-theme="snow-blue"] input, .az-theme-root[data-az-theme="snow-blue"] textarea, .az-theme-root[data-az-theme="snow-blue"] select { color:#1f3348 !important; background:#fff !important; border-color:#c8d8e8 !important; }
+        .az-theme-root[data-az-theme="light"] input::placeholder, .az-theme-root[data-az-theme="light"] textarea::placeholder,
+        .az-theme-root[data-az-theme="snow-blue"] input::placeholder, .az-theme-root[data-az-theme="snow-blue"] textarea::placeholder { color:#667b90 !important; }
+        .az-theme-root[data-az-theme="light"] nav { background:rgba(255,255,255,.96) !important; color:#243449 !important; border-color:#d8e0ec !important; }
+        .az-theme-root[data-az-theme="snow-blue"] nav { background:rgba(229,244,255,.96) !important; color:#243449 !important; border-color:#b7d9f2 !important; }
         @media (max-width: 640px) { .az-theme-root { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); } }
       `}</style>
       <div className={`relative z-10 mx-auto ${tab === "chat" || tab === "global" || tab === "watch" ? "w-full max-w-none px-0" : "max-w-7xl px-6 sm:px-8"}`}>
@@ -2934,8 +3206,9 @@ if (insertedMessage?.id) {
             <button type="button" onClick={() => {
               setDisplayName(profile?.display_name || username); setBio(profile?.bio || "");
               setProfileError(""); setProfileMenuOpen(true); setEditingProfile(false);
-            }} aria-label="Open your profile" className="h-12 w-12 shrink-0 overflow-hidden rounded-full border-2 border-[#7771a8] bg-[#272a3a] shadow-lg">
-              {profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />}
+            }} aria-label="Open your profile" className="relative h-12 w-12 shrink-0 overflow-visible rounded-full border-2 border-[#7771a8] bg-[#272a3a] shadow-lg">
+              <span className="block h-full w-full overflow-hidden rounded-full">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />}</span>
+              {isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full border border-cyan-200 bg-[#082a49] text-[11px] text-cyan-100 shadow-[0_0_14px_4px_rgba(56,189,248,.75)]">♛</span>}
             </button>
 {tab !== "lobby" &&             <button type="button" onClick={() => {
               setFriendSearchOpen(true); setFriendSearchTerm(""); setFriendSearchResults([]);
@@ -2949,13 +3222,13 @@ if (insertedMessage?.id) {
           <div className="flex items-center gap-2">
             <div className="relative">
               <button type="button" onClick={() => setThemeMenuOpen((open) => !open)} aria-label="Choose theme" title="Choose theme" className="rounded-xl border border-[#41445b] bg-[#202333] px-3 py-2 text-sm font-bold text-white hover:bg-[#30354b]">🎨</button>
-              {themeMenuOpen && <div className="absolute right-0 top-12 z-[80] w-64 rounded-2xl border border-[#414760] bg-[#1b1f2e] p-3 text-white shadow-2xl">
+              {themeMenuOpen && <div className="fixed right-3 top-20 z-[110] max-h-[min(70dvh,34rem)] w-64 overflow-y-auto rounded-2xl border border-[#414760] bg-[#1b1f2e] p-3 text-white shadow-2xl">
                 <p className="px-2 pb-2 text-xs font-black uppercase tracking-wider text-[#aeb7d5]">Your theme</p>
                 {ANIME_THEMES.map((item) => <button key={item.id} type="button" onClick={() => void savePersonalTheme(item.id)} disabled={themeSaving} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm hover:bg-[#30364c] ${theme === item.id ? "bg-[#30364c]" : ""}`}><span>{item.emoji}</span><span className="flex-1">{item.label}</span>{theme === item.id && <span>✓</span>}</button>)}
-                <button type="button" onClick={() => void followCommunityTheme()} disabled={themeSaving} className="mt-2 w-full rounded-xl border border-[#414760] px-3 py-2 text-left text-xs font-bold text-[#cbd5e1] hover:bg-[#30364c]">↩ Use community default</button>
-        {isAdmin && <><div className="my-2 border-t border-[#414760]"/><p className="px-2 pb-2 text-xs font-black uppercase tracking-wider text-amber-300">Admin · Everyone's default</p>{ANIME_THEMES.map((item) => <button key={`global-${item.id}`} type="button" onClick={() => void saveGlobalTheme(item.id)} disabled={themeSaving} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm hover:bg-[#30364c] ${globalTheme === item.id ? "bg-[#30364c]" : ""}`}><span>{item.emoji}</span><span className="flex-1">{item.label}</span>{globalTheme === item.id && <span>✓</span>}</button>)}</>}
+                
+        
                 {themeMessage && <p className="mt-2 rounded-lg bg-black/20 p-2 text-[11px] text-[#cbd5e1]">{themeMessage}</p>}
-                <p className="mt-2 text-[10px] leading-4 text-[#929ab8]">Personal theme overrides the community default. Admin default applies to members without a personal choice.</p>
+                <p className="mt-2 text-[10px] leading-4 text-[#929ab8]">Your theme is personal and does not change anyone else’s Anime Zone.</p>
               </div>}
             </div>
             <button type="button" onClick={() => void logOut()} disabled={loading} className="rounded-xl border border-[#41445b] bg-[#202333] px-3 py-2 text-xs font-bold text-[#d8daea] hover:bg-[#30354b] disabled:opacity-50">{loading ? "…" : "Log out"}</button>
@@ -2967,7 +3240,60 @@ if (insertedMessage?.id) {
         </div>}
 
         {tab === "lobby" ? (
-          <EventLobby />
+          <section className={`mx-auto w-full max-w-5xl space-y-6 pb-8 ${isPreLaunch ? "min-h-[calc(100dvh-190px)]" : ""}`}>
+            {isPreLaunch ? <div className="flex min-h-[calc(100dvh-210px)] flex-col items-center justify-center overflow-hidden rounded-3xl border border-sky-300/15 bg-[radial-gradient(ellipse_at_center,rgba(13,45,78,.42),#02040a_70%)] px-5 py-12 text-center shadow-[0_25px_90px_rgba(0,0,0,.65)]">
+              <p className="text-[10px] font-black tracking-[.55em] text-sky-300/65">ANIME ZONE · SYSTEM UPDATE</p>
+              <div className="my-8 flex h-24 w-24 items-center justify-center rounded-full border border-sky-300/20 bg-sky-400/[.06] text-5xl shadow-[0_0_70px_rgba(14,165,233,.16)]">🌑</div>
+              <p className="text-xs font-black tracking-[.28em] text-violet-200/70">15 VOTES FOR SOLO LEVELING</p>
+              <h1 className="mt-4 text-4xl font-black tracking-tight text-white sm:text-6xl">UPDATE 2</h1>
+              <p className="mt-3 max-w-md text-sm leading-6 text-slate-400">The Shadow Monarch is approaching. Anime Zone is preparing something new.</p>
+              <div className="mt-9 grid grid-cols-4 gap-2 sm:gap-4">
+                {[{label:"DAYS",value:rolloutDays},{label:"HOURS",value:rolloutHours},{label:"MINUTES",value:rolloutMinutes},{label:"SECONDS",value:rolloutSeconds}].map((item) => <div key={item.label} className="min-w-0 rounded-2xl border border-sky-300/15 bg-[#080f1c]/90 px-3 py-4 sm:min-w-20 sm:px-5"><p className="text-2xl font-black tabular-nums text-sky-100 sm:text-4xl">{String(item.value).padStart(2,"0")}</p><p className="mt-1 text-[8px] font-black tracking-[.2em] text-sky-300/50">{item.label}</p></div>)}
+              </div>
+              <p className="mt-8 text-[10px] font-bold tracking-[.2em] text-slate-600">ARISE OF THE SHADOW MONARCH · 1 DECEMBER · 00:00 SAST</p>
+            </div> : <>
+            <div className="relative overflow-hidden rounded-2xl border border-sky-300/20 bg-gradient-to-r from-[#08172a] via-[#101b34] to-[#08111f] px-5 py-4 text-center shadow-[0_0_35px_rgba(14,165,233,.12)]"><p className="text-[9px] font-black tracking-[.35em] text-sky-300/65">ANIME ZONE · UPDATE 2</p><h2 className="mt-1 text-xl font-black tracking-wide text-white sm:text-2xl">ARISE OF THE SHADOW MONARCH</h2><p className="mt-1 text-[10px] text-sky-100/55">The new era begins now.</p></div>
+            <div className="relative overflow-hidden rounded-3xl border border-sky-300/15 bg-gradient-to-br from-[#101b31] via-[#0a1222] to-black p-5 shadow-[0_18px_65px_rgba(0,0,0,.45)] sm:p-7">
+              <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-sky-500/10 blur-3xl" />
+              <p className="relative text-[9px] font-black tracking-[.45em] text-sky-300/70">ANIME ZONE · COMMUNITY HUB</p>
+              <h1 className="relative mt-2 text-3xl font-black tracking-tight text-white sm:text-4xl">Welcome back, <span className="text-sky-300">{profile?.display_name || username}</span></h1>
+              <p className="relative mt-2 max-w-xl text-sm leading-6 text-slate-400">Your home for anime, community votes, announcements and the next big theme.</p>
+              <div className="relative mt-6 grid grid-cols-2 gap-3">
+                <div className="rounded-2xl border border-white/10 bg-white/[.045] p-4"><p className="text-[9px] font-black tracking-[.22em] text-slate-400">TOTAL VISITS</p><p className="mt-2 text-2xl font-black tabular-nums text-white sm:text-3xl">{siteVisits.toLocaleString()}</p><p className="mt-1 text-[10px] text-slate-500">All-time Anime Zone visits</p></div>
+                <button type="button" onClick={() => { setActivePeopleOpen(true); void loadActivePeople(); }} className="rounded-2xl border border-emerald-300/20 bg-emerald-400/[.07] p-4 text-left transition hover:border-emerald-300/40 hover:bg-emerald-400/[.12]"><div className="flex items-center justify-between gap-2"><p className="text-[9px] font-black tracking-[.22em] text-emerald-200/80">ACTIVE PEOPLE</p><span className="flex h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,.8)]" /></div><p className="mt-2 text-2xl font-black tabular-nums text-white sm:text-3xl">{onlineNow.toLocaleString()}</p><p className="mt-1 text-[10px] text-emerald-100/50">Tap to see who's online · ↗</p></button>
+              </div>
+            </div>
+
+            <section className="overflow-hidden rounded-3xl border border-violet-300/15 bg-[#0b1020] shadow-[0_16px_50px_rgba(0,0,0,.3)]">
+              <div className="border-b border-white/[.07] bg-gradient-to-r from-violet-500/10 to-sky-500/10 px-4 py-4 sm:px-6"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-[9px] font-black tracking-[.35em] text-violet-200/60">COMMUNITY VOTE</p><h2 className="mt-1 text-xl font-black text-white sm:text-2xl">Monthly Anime Choice</h2><p className="mt-1 text-xs text-slate-400">Choose the next community theme · {monthlyVoteMonthLabel}</p></div><div className="rounded-xl border border-sky-300/25 bg-sky-300/10 px-3 py-2 text-right"><p className="text-[8px] font-black tracking-[.2em] text-sky-200/60">CURRENT THEME</p><p className="mt-1 text-xs font-black text-sky-100">SOLO LEVELING</p><p className="text-[9px] text-sky-200/60">DECEMBER</p></div></div></div>
+              {monthlyVoteError && <p role="alert" className="mx-4 mt-3 rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-200 sm:mx-6">{monthlyVoteError}</p>}
+              <div className="max-h-[490px] overflow-y-auto overscroll-contain p-3 sm:p-5"><div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {monthlyAnimeOptions.map((animeName) => {
+                  const vote = monthlyVotes.find((item) => item.anime_name === animeName);
+                  const isCurrent = animeName === "Solo Leveling";
+                  return <div key={animeName} className={`flex min-w-0 items-center gap-3 rounded-2xl border p-2.5 ${isCurrent ? "border-sky-300/35 bg-sky-400/[.08]" : vote?.my_vote ? "border-violet-300/40 bg-violet-400/[.08]" : "border-white/[.07] bg-white/[.025]"}`}>
+                    <div className="h-14 w-11 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-[#202a40]">{animeCovers[animeName] ? <img src={animeCovers[animeName]} alt={`${animeName} cover`} className="h-full w-full object-cover" loading="lazy" /> : <div className="flex h-full w-full items-center justify-center text-xs font-black text-slate-400">{animeName.split(/\s+/).slice(0,2).map((word) => word[0]).join("")}</div>}</div>
+                    <div className="min-w-0 flex-1"><p className="truncate text-xs font-black text-white sm:text-sm">{animeName}</p><p className={`mt-1 text-[9px] font-bold tracking-wide ${isCurrent ? "text-sky-200" : "text-slate-500"}`}>{isCurrent ? "✦ CURRENT DECEMBER THEME" : `${vote?.votes ?? 0} VOTE${vote?.votes === 1 ? "" : "S"}`}</p></div>
+                    <button type="button" onClick={() => void castMonthlyAnimeVote(animeName)} disabled={isCurrent || monthlyVoteLoading} className={`shrink-0 rounded-xl px-3 py-2 text-[10px] font-black transition disabled:cursor-not-allowed disabled:opacity-60 ${isCurrent ? "border border-sky-300/20 bg-sky-300/10 text-sky-200" : vote?.my_vote ? "bg-violet-500/20 text-violet-100" : "bg-white/[.07] text-slate-200 hover:bg-violet-500/20"}`}>{isCurrent ? "CURRENT" : vote?.my_vote ? "VOTED ✓" : "VOTE"}</button>
+                  </div>;
+                })}
+              </div></div>
+              <p className="border-t border-white/[.06] px-4 py-3 text-[10px] leading-5 text-slate-500 sm:px-6">One vote per account. You can change your vote until the monthly choice closes. Solo Leveling is already locked in as December's theme.</p>
+            </section>
+
+            <section className="overflow-hidden rounded-3xl border border-amber-300/15 bg-[#10131f] shadow-[0_16px_50px_rgba(0,0,0,.28)]">
+              <div className="flex items-center justify-between gap-3 border-b border-white/[.07] px-4 py-4 sm:px-6"><div><p className="text-[9px] font-black tracking-[.35em] text-amber-200/55">OFFICIAL UPDATES</p><h2 className="mt-1 text-xl font-black text-white">Admin Announcements</h2></div><span className="rounded-lg border border-amber-300/20 bg-amber-300/[.07] px-2.5 py-1 text-[9px] font-black tracking-wider text-amber-100">SYSTEM</span></div>
+              {isAdmin && <form onSubmit={(event) => { event.preventDefault(); void postAnnouncement(); }} className="border-b border-white/[.07] bg-amber-300/[.035] p-4 sm:p-5"><label htmlFor="lobby-announcement" className="mb-2 block text-[10px] font-black uppercase tracking-wider text-amber-100/70">Admin · Post an announcement</label><textarea id="lobby-announcement" value={announcementDraft} onChange={(event) => setAnnouncementDraft(event.target.value)} maxLength={1000} rows={3} placeholder="Share an official Anime Zone update…" className="w-full resize-y rounded-xl border border-amber-200/15 bg-black/30 px-3 py-3 text-sm text-white outline-none placeholder:text-slate-600 focus:border-amber-200/40"/><div className="mt-2 flex items-center justify-between gap-3">{announcementError && <p role="alert" className="text-xs text-rose-300">{announcementError}</p>}<button type="submit" disabled={!announcementDraft.trim() || announcementSending} className="ml-auto rounded-xl bg-amber-300 px-4 py-2.5 text-xs font-black text-[#17120a] disabled:opacity-50">{announcementSending ? "Publishing…" : "Publish announcement"}</button></div></form>}
+              <div className="divide-y divide-white/[.06]">{announcements.length === 0 ? <p className="px-5 py-10 text-center text-xs text-slate-500">No announcements yet. Official updates will appear here.</p> : announcements.map((item) => <article key={item.id} className="flex items-start gap-3 p-4 sm:px-6"><div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-amber-200/25 bg-[#24283a] text-sm font-black text-amber-100">{item.admin_avatar_url ? <img src={item.admin_avatar_url} alt={`${item.admin_username || "Admin"}'s profile`} className="h-full w-full object-cover" /> : (item.admin_display_name || item.admin_username || "A").charAt(0).toUpperCase()}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="text-xs font-black text-amber-100">{item.admin_display_name || item.admin_username || "Anime Zone Admin"}</p><span className="rounded-md bg-amber-300/10 px-1.5 py-0.5 text-[8px] font-black text-amber-200">ADMIN</span><time className="text-[9px] text-slate-600">{new Date(item.created_at).toLocaleString()}</time></div><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-200">{item.message}</p></div></article>)}</div>
+            </section>
+
+            <section className="overflow-hidden rounded-3xl border border-emerald-300/15 bg-[#0e1720] shadow-[0_16px_50px_rgba(0,0,0,.28)]">
+              <div className="border-b border-white/[.07] px-4 py-4 sm:px-6"><p className="text-[9px] font-black tracking-[.35em] text-emerald-200/55">COMMUNITY VOICE</p><h2 className="mt-1 text-xl font-black text-white">People's Suggestions</h2><p className="mt-1 text-xs text-slate-400">Share ideas for anime themes and Anime Zone improvements.</p></div>
+              <form onSubmit={(event) => { event.preventDefault(); void postSuggestion(); }} className="border-b border-white/[.07] p-4 sm:p-5"><textarea value={suggestionText} onChange={(event) => setSuggestionText(event.target.value)} maxLength={300} rows={2} placeholder="Suggest an anime, event or feature…" className="w-full resize-y rounded-xl border border-emerald-200/15 bg-black/25 px-3 py-3 text-sm text-white outline-none placeholder:text-slate-600 focus:border-emerald-200/40"/><div className="mt-2 flex items-center justify-between gap-3"><p className="text-[9px] text-slate-600">{suggestionText.length}/300</p><button type="submit" disabled={!suggestionText.trim() || postingSuggestion} className="rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-black text-[#04130c] disabled:opacity-50">{postingSuggestion ? "Posting…" : "Post suggestion"}</button></div>{suggestionError && <p role="alert" className="mt-2 text-xs text-rose-300">{suggestionError}</p>}</form>
+              {suggestionsLoading && suggestions.length === 0 ? <p className="px-5 py-8 text-center text-xs text-slate-500">Loading community suggestions…</p> : suggestions.length === 0 ? <p className="px-5 py-8 text-center text-xs text-slate-500">No suggestions yet. Be the first to share one.</p> : <div className="divide-y divide-white/[.06]">{suggestions.map((item) => <article key={item.id} className="flex items-start gap-3 p-4 sm:px-6"><div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/10 bg-[#24283a] text-xs font-black text-white">{item.avatar_url ? <img src={item.avatar_url} alt={`${item.username}'s profile`} className="h-full w-full object-cover" /> : item.username.charAt(0).toUpperCase()}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="text-xs font-black text-white">@{item.username}</p><time className="text-[9px] text-slate-600">{new Date(item.created_at).toLocaleString()}</time>{isAdmin && <button type="button" onClick={() => void deleteSuggestion(item.id)} disabled={deletingSuggestionId === item.id} className="ml-auto text-[9px] font-black text-rose-300">{deletingSuggestionId === item.id ? "Deleting…" : "Delete"}</button>}</div><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-200">{item.content}</p><div className="mt-3 flex items-center gap-2"><button type="button" onClick={() => void voteOnSuggestion(item.id, 1)} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-black ${item.myVote === 1 ? "bg-emerald-400/20 text-emerald-200" : "bg-white/[.06] text-slate-400 hover:text-emerald-200"}`}>▲ {item.likes}</button><button type="button" onClick={() => void voteOnSuggestion(item.id, -1)} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-black ${item.myVote === -1 ? "bg-rose-400/20 text-rose-200" : "bg-white/[.06] text-slate-400 hover:text-rose-200"}`}>▼ {item.dislikes}</button></div></div></article>)}</div>}
+            </section>
+            </>}
+          </section>
         ) : tab === "chat" ? (
           <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 flex min-h-0 flex-col overflow-hidden bg-[#10121b] md:static md:mx-auto md:mb-6 md:h-[calc(100dvh-90px)] md:max-w-none md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
             {!selectedChatFriend && <header className="flex shrink-0 items-center justify-between gap-4 border-b border-[#303449] bg-[#171a27] px-4 py-4 sm:px-6 md:rounded-t-3xl">
@@ -2979,7 +3305,7 @@ if (insertedMessage?.id) {
             </header>}
             <div className="grid min-h-0 flex-1 gap-3 overflow-hidden p-2 sm:p-3 lg:grid-cols-[minmax(290px,370px)_minmax(0,1fr)]">
               <aside className={`${selectedChatFriendId ? "hidden lg:flex" : "flex"} min-h-0 flex-col overflow-hidden rounded-[1.6rem] border border-[#34384d] bg-[#171a27] shadow-lg`}>
-                <div className="flex shrink-0 items-center justify-between border-b border-[#303449] px-5 py-5"><div><h2 className="text-xl font-black text-white">People</h2><p className="mt-1 text-xs text-[#929bb8]">{friends.length} friends</p></div><button type="button" onClick={() => { void loadFriendData(); void loadUnreadMessages(); }} disabled={friendsLoading} aria-label="Refresh friends" className="rounded-xl border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm font-bold text-[#c5b9ff]">{friendsLoading ? "…" : "↻"}</button></div>
+                <div className="flex shrink-0 items-center justify-between border-b border-[#303449] px-5 py-5"><div><h2 className="text-xl font-black text-white">People</h2><p className="mt-1 text-xs text-[#929bb8]">{friends.length} friends</p></div><div className="flex items-center gap-2"><button type="button" onClick={() => setThemeMenuOpen((open) => !open)} aria-label="Choose theme" title="Choose theme" className="rounded-xl border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm text-white">🎨</button><button type="button" onClick={() => { void loadFriendData(); void loadUnreadMessages(); }} disabled={friendsLoading} aria-label="Refresh friends" className="rounded-xl border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm font-bold text-[#c5b9ff]">{friendsLoading ? "…" : "↻"}</button></div></div>
                 <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-3">
                   {friendsLoading && friends.length === 0 ? <p className="p-5 text-sm text-[#858da8]">Loading friends…</p> : friends.length === 0 ? <div className="p-7 text-center"><p className="text-3xl">👥</p><p className="mt-3 font-bold text-white">No friends yet</p><p className="mt-2 text-sm leading-6 text-[#858da8]">Find people in Anime Zone to start chatting.</p><button type="button" onClick={() => setFriendSearchOpen(true)} className="mt-4 rounded-xl bg-[#8055d6] px-4 py-2 text-sm font-bold text-white">Find friends</button></div> : friends.map((friend) => {
                     const unread = unreadByFriend[friend.user_id] || friend.unread_count || 0;
@@ -3026,7 +3352,7 @@ if (insertedMessage?.id) {
           <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 flex min-h-0 flex-col bg-[#10121b] md:static md:mx-auto md:mb-6 md:h-[calc(100dvh-90px)] md:max-w-none md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
             <header className="flex shrink-0 items-center gap-3 border-b border-[#303449] bg-[#171a27] px-4 py-3 sm:px-6 sm:py-4 md:rounded-t-3xl">
               <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#f1eaff] text-xl">🌐</div>
-              <button type="button" onClick={() => { setDisplayName(profile?.display_name || username); setBio(profile?.bio || ""); setProfileError(""); setProfileMenuOpen(true); setEditingProfile(false); }} aria-label="Open your profile" className="h-10 w-10 shrink-0 overflow-hidden rounded-full border-2 border-[#7771a8] bg-[#272a3a]">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />}</button>
+              <button type="button" onClick={() => { setDisplayName(profile?.display_name || username); setBio(profile?.bio || ""); setProfileError(""); setProfileMenuOpen(true); setEditingProfile(false); }} aria-label="Open your profile" className="relative h-10 w-10 shrink-0 overflow-visible rounded-full border-2 border-[#7771a8] bg-[#272a3a]"><span className="block h-full w-full overflow-hidden rounded-full">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />}</span>{isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-1 -top-2 flex h-4 w-4 items-center justify-center rounded-full border border-cyan-200 bg-[#082a49] text-[9px] text-cyan-100 shadow-[0_0_12px_3px_rgba(56,189,248,.8)]">♛</span>}</button>
               <div className="min-w-0"><h1 className="font-black text-white">Global Chat</h1><p className="text-xs text-[#a2a8c0]">Anime Zone community · Saved messages</p></div>
               <button type="button" onClick={() => setThemeMenuOpen((open) => !open)} className="ml-auto rounded-full border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm text-white" aria-label="Choose theme">🎨</button>
               <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-300">● LIVE</span>{unreadMentionCount > 0 && <button type="button" onClick={() => void markMentionNotificationsRead()} className="rounded-full bg-rose-500 px-2.5 py-1 text-[11px] font-black text-white">🔔 {unreadMentionCount}</button>}
@@ -3059,48 +3385,92 @@ if (insertedMessage?.id) {
             </div>
           </section>
         ) : tab === "watch" ? (
-          <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 flex min-h-0 flex-col bg-[#10121b] md:static md:mx-auto md:mb-6 md:h-[calc(100dvh-90px)] md:max-w-none md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
-            <header className="flex shrink-0 items-center gap-3 border-b border-[#303449] bg-[#171a27] px-4 py-3 sm:px-6 sm:py-4 md:rounded-t-3xl">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#29243d] text-xl">🎬</div>
-              <div className="min-w-0"><h1 className="font-black text-white">Watch</h1><p className="text-xs text-[#a2a8c0]">Watch together · Anime Zone</p></div>
-              <button type="button" onClick={() => setThemeMenuOpen((open) => !open)} className="ml-auto rounded-full border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm text-white" aria-label="Choose theme">🎨</button>
-              <button type="button" onClick={() => { void loadWatchVideo(); void loadWatchMessages(); }} className="rounded-full px-3 py-2 text-sm font-bold text-[#b9a8ff] hover:bg-[#292e43]" aria-label="Refresh Watch">↻</button>
-            </header>
-            {isAdmin && <div className="shrink-0 space-y-2 border-b border-[#303449] bg-[#171a27] px-3 py-2.5 sm:px-5"><label htmlFor="watch-video-url" className="block text-[10px] font-black uppercase tracking-wide text-[#c4c9dc]">Admin · Shared video link</label><div className="flex min-w-0 flex-col gap-2 sm:flex-row"><input id="watch-video-url" value={watchVideoDraft} onChange={(event) => setWatchVideoDraft(event.target.value)} placeholder="Paste YouTube or direct MP4/WebM link" className="min-w-0 flex-1 rounded-xl border border-[#414760] bg-[#22263a] px-3 py-2.5 text-sm text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="button" onClick={() => void saveWatchVideo()} disabled={watchVideoSaving} className="rounded-xl bg-[#8055d6] px-5 py-2.5 text-sm font-black text-white disabled:opacity-50">{watchVideoSaving ? "Saving…" : "Update video"}</button></div>{watchVideoError && <p className="text-xs text-rose-200">{watchVideoError}</p>}</div>}
-            <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(130px,34dvh)_minmax(170px,1fr)] gap-0 overflow-hidden lg:grid-cols-2 lg:grid-rows-1">
-              <section className="flex min-h-0 min-w-0 flex-col border-b border-[#303449] bg-black lg:border-b-0 lg:border-r">
-                <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#303449] bg-[#171a27] px-4 py-2.5">
-                  <h2 className="text-sm font-black text-white">Now playing</h2>
-                  <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-[10px] font-black text-emerald-300">SHARED PLAYER</span>
+          <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 flex min-h-0 flex-col overflow-hidden bg-[#10121b] md:static md:mx-auto md:mb-6 md:h-[calc(100dvh-90px)] md:max-w-none md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
+            <div className="shrink-0"><LiveKitBroadcastPanel isAdmin={isAdmin} /></div>
+            {activeWatchRoom ? (
+              <>
+                <header className="flex shrink-0 items-center gap-3 border-b border-[#303449] bg-[#171a27] px-3 py-3 sm:px-5">
+                  <button type="button" onClick={() => void leaveWatchRoom()} disabled={watchRoomBusy} aria-label="Return to Watch" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#414760] bg-[#22263a] text-xl text-white hover:bg-[#30364c]">←</button>
+                  <div className="min-w-0 flex-1"><h1 className="truncate text-sm font-black text-white sm:text-base">{activeWatchRoom.name}</h1><p className="truncate text-[10px] text-[#a2a8c0]">ROOM {activeWatchRoom.room_code} · {watchRoomMembers.length} inside</p></div>
+                  <button type="button" onClick={() => { void navigator.clipboard?.writeText(`${window.location.origin}${window.location.pathname}?watchRoom=${activeWatchRoom.id}`); setWatchRoomNotice("Invite link copied."); }} className="rounded-xl border border-[#414760] bg-[#22263a] px-3 py-2 text-xs font-bold text-[#c8bcff]">Copy invite</button>
+                </header>
+                {watchRoomError && <p role="alert" className="shrink-0 border-b border-rose-400/20 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">{watchRoomError}</p>}
+                {watchRoomNotice && <p className="shrink-0 border-b border-emerald-400/20 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-200">{watchRoomNotice}</p>}
+                <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(210px,42dvh)_minmax(230px,1fr)] overflow-hidden lg:grid-cols-2 lg:grid-rows-1">
+                  <section className="flex min-h-0 min-w-0 flex-col border-b border-[#303449] bg-black lg:border-b-0 lg:border-r">
+                    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#303449] bg-[#171a27] px-3 py-2"><h2 className="text-xs font-black text-white">📺 STREAM</h2><span className="text-[10px] font-bold text-emerald-300">ROOM LIVE</span></div>
+                    <div className="relative min-h-0 flex-1 bg-black">
+                      <WatchRoomPlayer client={supabase} room={activeWatchRoom} getEmbed={getWatchEmbed} />
+                    </div>
+                    <div className="shrink-0 border-t border-[#303449] bg-[#171a27] p-3">
+                      <label htmlFor="watch-room-video" className="mb-1.5 block text-[10px] font-black uppercase tracking-wider text-[#aeb7d5]">Stream URL</label>
+                      <div className="flex min-w-0 flex-col gap-2 sm:flex-row"><input id="watch-room-video" value={watchRoomVideoDraft} onChange={(event) => setWatchRoomVideoDraft(event.target.value)} placeholder="Paste YouTube, TikTok, Instagram, Vimeo or MP4 link" className="min-w-0 flex-1 rounded-xl border border-[#414760] bg-[#22263a] px-3 py-2.5 text-xs text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="button" onClick={() => void saveWatchRoomVideo()} disabled={watchRoomVideoSaving} className="rounded-xl bg-[#8055d6] px-4 py-2.5 text-xs font-black text-white disabled:opacity-50">{watchRoomVideoSaving ? "Loading…" : "Load stream"}</button></div>
+                      {watchRoomVideoError && <p role="alert" className="mt-2 text-[10px] text-rose-300">{watchRoomVideoError}</p>}
+                      <p className="mt-2 text-[9px] leading-4 text-[#737c9a]">Some social platforms restrict embedding or playback outside their apps. Supported links depend on each provider's embed permissions.</p>
+                    </div>
+                  </section>
+                  <section className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[#10121b]">
+                    <header className="flex shrink-0 items-center justify-between border-b border-[#303449] bg-[#171a27] px-3 py-2.5"><div><h2 className="text-sm font-black text-white">💬 Room Chat</h2><p className="text-[10px] text-[#929ab8]">{watchRoomMembers.length} watching together</p></div><button type="button" onClick={() => void loadWatchRoomMessages(activeWatchRoom.id)} className="rounded-lg px-3 py-2 text-xs font-bold text-[#b9a8ff]">↻</button></header>
+                    <div ref={watchRoomScrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-3 sm:px-5">
+                      {watchRoomMessagesLoading && watchRoomMessages.length === 0 ? <p className="py-10 text-center text-xs text-[#929ab8]">Loading room chat…</p> : watchRoomMessages.length === 0 ? <p className="py-10 text-center text-xs text-[#929ab8]">Say hi — you're the first in chat.</p> : watchRoomMessages.map((message) => <div key={message.id} className="flex items-start gap-2.5"><div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#30364c] text-xs font-black text-white">{message.avatar_url ? <img src={message.avatar_url} alt="" className="h-full w-full object-cover"/> : message.display_name.charAt(0).toUpperCase()}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-baseline gap-x-2"><span className="text-xs font-bold text-[#c7baff]">{message.display_name}</span><time className="text-[9px] text-[#737c9a]">{new Date(message.created_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</time>{activeWatchRoom.created_by === profile?.user_id && message.user_id !== profile?.user_id && <span className="ml-auto flex gap-2"><button type="button" onClick={() => void moderateWatchRoomMember(message.user_id,"kick")} className="text-[9px] font-bold text-amber-300">Kick</button><button type="button" onClick={() => void moderateWatchRoomMember(message.user_id,"ban")} className="text-[9px] font-bold text-rose-300">Ban</button></span>}</div>{getStickerUrl(message.content) ? <img src={getStickerUrl(message.content) || ""} alt="Sticker" className="mt-1 max-h-40 max-w-full rounded-xl object-contain"/> : <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-white">{message.content}</p>}</div></div>)}
+                    </div>
+                    <div className="shrink-0 border-t border-[#303449] bg-[#171a27] px-3 py-2"><div className="mb-2 flex flex-wrap items-center gap-1.5">{watchRoomMembers.map((member) => <span key={member.user_id} title={member.display_name} className="flex items-center gap-1 rounded-full border border-[#414760] bg-[#22263a] py-1 pl-1 pr-2 text-[9px] text-[#cbd2e8]">{member.avatar_url ? <img src={member.avatar_url} alt="" className="h-5 w-5 rounded-full object-cover"/> : <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#51427f]">{member.display_name.charAt(0).toUpperCase()}</span>}{member.display_name}{member.user_id === activeWatchRoom.created_by ? " · Host" : ""}{activeWatchRoom.created_by === profile?.user_id && member.user_id !== profile?.user_id && <span className="ml-1 flex gap-1"><button type="button" onClick={(event) => { event.stopPropagation(); void moderateWatchRoomMember(member.user_id,"kick"); }} className="rounded bg-amber-400/10 px-1 py-0.5 font-black text-amber-200">K</button><button type="button" onClick={(event) => { event.stopPropagation(); void moderateWatchRoomMember(member.user_id,"ban"); }} className="rounded bg-rose-400/10 px-1 py-0.5 font-black text-rose-200">B</button></span>}</span>)}</div>
+                      <form onSubmit={sendWatchRoomMessage} className="flex items-end gap-2"><button type="button" title="Open sticker picker" onClick={() => setStickerPickerTarget((target) => target === "watch" ? null : "watch")} className="h-11 shrink-0 rounded-xl border border-[#414760] bg-[#22263a] px-3 text-xl text-white">☻</button><textarea value={watchRoomDraft} onChange={(event) => setWatchRoomDraft(event.target.value)} maxLength={1000} rows={1} placeholder="Message this room…" className="max-h-24 min-h-11 min-w-0 flex-1 resize-none rounded-xl border border-[#414760] bg-[#22263a] px-3 py-2.5 text-sm text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="submit" disabled={!watchRoomDraft.trim() || watchRoomSending} className="h-11 shrink-0 rounded-xl bg-[#8055d6] px-4 text-xs font-black text-white disabled:opacity-50">{watchRoomSending ? "…" : "Send"}</button></form>
+                    </div>
+                  </section>
                 </div>
-                <div className="relative min-h-0 flex-1 bg-black">
-                  <LiveKitBroadcastPanel isAdmin={isAdmin} fallback={watchVideoLoading ? <div className="flex h-full min-h-48 items-center justify-center text-sm text-[#a5abc2]">Loading shared video…</div> : <SyncedWatchPlayer client={supabase} isAdmin={isAdmin} videoUrl={watchVideoUrl} getEmbed={getWatchEmbed} />} />
+              </>
+            ) : (
+              <>
+                <header className="flex shrink-0 items-center gap-3 border-b border-[#303449] bg-[#171a27] px-4 py-3 sm:px-6 sm:py-4"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#29243d] text-xl">📺</div><div className="min-w-0 flex-1"><h1 className="font-black text-white">Live Streaming &amp; Watch Streams</h1><p className="text-[10px] text-[#a2a8c0] sm:text-xs">Create a room, invite friends, and watch together.</p></div><button type="button" onClick={() => setThemeMenuOpen((open) => !open)} aria-label="Choose theme" className="rounded-xl border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm text-white">🎨</button><button type="button" onClick={() => void loadWatchRooms()} aria-label="Refresh rooms" className="rounded-xl px-3 py-2 text-sm font-bold text-[#b9a8ff]">↻</button><button type="button" onClick={() => setWatchRoomModalOpen(true)} aria-label="Create watch room" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-violet-300/30 bg-violet-500/20 text-2xl text-white shadow-lg shadow-violet-950/30">📺</button></header>
+                {watchRoomError && <p role="alert" className="shrink-0 border-b border-rose-400/20 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">{watchRoomError}</p>}
+                {watchRoomNotice && <p className="shrink-0 border-b border-emerald-400/20 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-200">{watchRoomNotice}</p>}
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5">
+                  <div className="mx-auto mb-4 w-full max-w-5xl rounded-2xl border border-[#34384d] bg-[#171a27] p-3 sm:p-4"><p className="mb-2 text-[10px] font-black uppercase tracking-[.2em] text-[#929ab8]">Join with a room code or invite link</p><form onSubmit={(event) => { event.preventDefault(); void enterWatchRoom(watchRoomJoinDraft); }} className="flex min-w-0 flex-col gap-2 sm:flex-row"><input value={watchRoomJoinDraft} onChange={(event) => setWatchRoomJoinDraft(event.target.value)} placeholder="Enter room code or paste invite link" className="min-w-0 flex-1 rounded-xl border border-[#414760] bg-[#22263a] px-3 py-3 text-sm text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="submit" disabled={!watchRoomJoinDraft.trim() || watchRoomBusy} className="rounded-xl bg-[#8055d6] px-5 py-3 text-xs font-black text-white disabled:opacity-50">{watchRoomBusy ? "Entering…" : "ENTER ROOM"}</button></form></div>
+                  <div className="mx-auto w-full max-w-5xl"><div className="mb-3 flex items-center justify-between"><div><h2 className="text-sm font-black text-white sm:text-base">Live rooms</h2><p className="text-[10px] text-[#929ab8]">{watchRooms.length} currently listed</p></div><button type="button" onClick={() => setWatchRoomModalOpen(true)} className="rounded-xl border border-violet-300/25 bg-violet-500/15 px-3 py-2 text-xs font-black text-violet-100">＋ Create room</button></div>
+                    {watchRoomsLoading && watchRooms.length === 0 ? <p className="py-16 text-center text-sm text-[#929ab8]">Loading live rooms…</p> : watchRooms.length === 0 ? <div className="rounded-3xl border border-dashed border-[#414760] bg-[#171a27]/70 px-5 py-14 text-center"><span className="text-5xl">📺</span><h3 className="mt-4 text-lg font-black text-white">No live rooms yet</h3><p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-[#929ab8]">Invite your friends and start a watch party. Your room will appear here while someone is inside.</p><button type="button" onClick={() => setWatchRoomModalOpen(true)} className="mt-5 rounded-xl bg-[#8055d6] px-5 py-3 text-xs font-black text-white">CREATE THE FIRST ROOM</button></div> : <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">{watchRooms.map((room) => <button key={room.id} type="button" onClick={() => void enterWatchRoom(room.id)} disabled={watchRoomBusy} className="group rounded-2xl border border-[#34384d] bg-[#171a27] p-4 text-left transition hover:border-violet-300/50 hover:bg-[#202438] disabled:opacity-60"><div className="flex items-start gap-3"><div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-violet-500/15 text-2xl">📺</div><div className="min-w-0 flex-1"><h3 className="truncate font-black text-white">{room.name}</h3><p className="mt-1 truncate text-[10px] text-[#929ab8]">Hosted by {room.creator_display_name}</p></div><span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-[10px] font-black text-emerald-300">● LIVE</span></div><div className="mt-4 flex items-center justify-between border-t border-[#34384d] pt-3"><span className="text-xs text-[#aeb7d5]">👥 {room.member_count} {room.member_count === 1 ? "person" : "people"}</span><span className="text-xs font-black text-violet-200 group-hover:translate-x-0.5">JOIN ROOM →</span></div></button>)}</div>}
+                  </div>
                 </div>
-                {watchVideoError && <p role="alert" className="shrink-0 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">{watchVideoError}</p>}
-              </section>
-              <section className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[#10121b]">
-                <header className="flex shrink-0 items-center justify-between border-b border-[#303449] bg-[#171a27] px-4 py-3"><div><h2 className="font-black text-white">💬 Watch Chat</h2><p className="mt-0.5 text-xs text-[#929ab8]">Live messages for everyone</p></div><button type="button" onClick={() => void loadWatchMessages()} disabled={watchMessagesLoading} className="rounded-xl px-3 py-2 text-sm font-bold text-[#b9a8ff] hover:bg-[#292e43]">{watchMessagesLoading ? "…" : "↻"}</button></header>
-                <div ref={watchScrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-3 sm:space-y-4 sm:px-6 sm:py-5">{watchMessagesLoading && watchMessages.length === 0 ? <p className="py-12 text-center text-sm text-[#929ab8]">Loading Watch chat…</p> : watchMessages.length === 0 ? <p className="py-12 text-center text-sm text-[#929ab8]">No messages yet. Start the conversation.</p> : watchMessages.map((message) => <div key={message.id} className="flex items-start gap-3"><div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#30364c] text-sm font-black text-white">{message.avatar_url ? <img src={message.avatar_url} alt="" className="h-full w-full object-cover"/> : message.display_name.charAt(0).toUpperCase()}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-baseline gap-x-2 gap-y-1"><span className="text-sm font-bold text-[#c7baff]"><AdminName value={message.username}/></span><time className="text-[10px] text-[#737c9a]">{new Date(message.created_at).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"})}</time>{isAdmin && <button type="button" onClick={() => void deleteWatchMessage(message.id)} disabled={deletingWatchMessageId === message.id} className="ml-auto text-[10px] font-bold text-rose-400 disabled:opacity-50">{deletingWatchMessageId === message.id ? "Deleting…" : "Delete"}</button>}</div>{getStickerUrl(message.content) ? <img src={getStickerUrl(message.content) || ""} alt="Sticker" className="mt-1 max-h-48 max-w-full rounded-xl object-contain"/> : <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-white">{message.content}</p>}</div></div>)}</div>
-                {watchChatError && <p role="alert" className="shrink-0 border-t border-[#303449] bg-rose-500/10 px-4 py-2 text-xs text-rose-200">{watchChatError}</p>}
-                <form onSubmit={sendWatchMessage} className="flex shrink-0 items-end gap-2 border-t border-[#303449] bg-[#171a27] p-2.5 pb-[calc(.625rem+env(safe-area-inset-bottom))] sm:p-4"><button type="button" title="Open sticker picker" onClick={() => setStickerPickerTarget((target) => target === "watch" ? null : "watch")} className="h-12 shrink-0 rounded-2xl border border-[#414760] bg-[#22263a] px-3 text-xl text-white">☻</button><textarea value={watchDraft} onChange={(event) => setWatchDraft(event.target.value)} maxLength={1000} rows={1} placeholder="Chat about what you're watching…" className="max-h-24 min-h-11 min-w-0 flex-1 resize-none rounded-2xl border border-[#414760] bg-[#22263a] px-4 py-3 text-sm text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="submit" disabled={!watchDraft.trim() || watchSending} className="h-11 shrink-0 rounded-2xl bg-[#8055d6] px-4 text-sm font-bold text-white disabled:opacity-50">{watchSending ? "…" : "Send"}</button></form>
-              </section>
-            </div>
+                <div className="shrink-0 border-t border-[#303449] bg-[#171a27] px-4 py-2 text-center text-[9px] text-[#737c9a]">Only rooms with at least one person inside are listed.</div>
+              </>
+            )}
           </section>
         ) : null}
       </div>
 
       {stickerPickerTarget && <StickerPicker onClose={() => setStickerPickerTarget(null)} onSelect={(url) => void sendAnimeZoneSticker(url, stickerPickerTarget)} />}
 
-      {themeMenuOpen && (tab === "global" || tab === "watch") && <div className="fixed right-3 top-16 z-[95] max-h-[78dvh] w-[min(19rem,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl border border-[#414760] bg-[#1b1f2e] p-3 text-white shadow-2xl">
-        <div className="flex items-center justify-between px-2 pb-2"><p className="text-xs font-black uppercase tracking-wider text-[#aeb7d5]">Choose your theme</p><button type="button" onClick={() => setThemeMenuOpen(false)} className="rounded-lg px-2 py-1 text-white/70">✕</button></div>
-        {ANIME_THEMES.map((item) => <button key={item.id} type="button" onClick={() => void savePersonalTheme(item.id)} disabled={themeSaving} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm hover:bg-[#30364c] ${theme === item.id ? "bg-[#30364c]" : ""}`}><span>{item.emoji}</span><span className="flex-1">{item.label}</span>{theme === item.id && <span>✓</span>}</button>)}
-        <button type="button" onClick={() => void followCommunityTheme()} disabled={themeSaving} className="mt-2 w-full rounded-xl border border-[#414760] px-3 py-2 text-left text-xs font-bold text-[#cbd5e1] hover:bg-[#30364c]">↩ Use community default</button>
-        {isAdmin && <><div className="my-2 border-t border-[#414760]"/><p className="px-2 pb-2 text-xs font-black uppercase tracking-wider text-amber-300">Admin · Everyone's default</p>{ANIME_THEMES.map((item) => <button key={`community-${item.id}`} type="button" onClick={() => void saveGlobalTheme(item.id)} disabled={themeSaving} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm hover:bg-[#30364c] ${globalTheme === item.id ? "bg-[#30364c]" : ""}`}><span>{item.emoji}</span><span className="flex-1">{item.label}</span>{globalTheme === item.id && <span>✓</span>}</button>)}</>}
-        {themeMessage && <p className="mt-2 rounded-lg bg-black/20 p-2 text-[11px] text-[#cbd5e1]">{themeMessage}</p>}
-        <p className="mt-2 text-[10px] leading-4 text-[#929ab8]">Your personal selection overrides the community default.</p>
+      {watchRoomModalOpen && <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/75 px-4 py-6 backdrop-blur-sm" onClick={() => setWatchRoomModalOpen(false)}>
+        <section role="dialog" aria-modal="true" aria-labelledby="create-watch-room-title" className="w-full max-w-md rounded-3xl border border-violet-300/20 bg-[#171a27] p-5 text-white shadow-2xl sm:p-6" onClick={(event) => event.stopPropagation()}>
+          <header className="flex items-start gap-3"><div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-500/15 text-2xl">📺</div><div className="min-w-0 flex-1"><h2 id="create-watch-room-title" className="text-lg font-black">Create a Watch Room</h2><p className="mt-1 text-xs leading-5 text-[#929ab8]">Choose a name and make your own room code.</p></div><button type="button" onClick={() => setWatchRoomModalOpen(false)} aria-label="Close" className="rounded-lg px-2 py-1 text-xl text-[#aeb7d5]">×</button></header>
+          <form onSubmit={createWatchRoom} className="mt-5 space-y-4"><label className="block"><span className="mb-1.5 block text-[10px] font-black uppercase tracking-wider text-[#aeb7d5]">Room name</span><input required minLength={2} maxLength={40} value={watchRoomNameDraft} onChange={(event) => setWatchRoomNameDraft(event.target.value)} placeholder="e.g. Solo Leveling Night" className="w-full rounded-xl border border-[#414760] bg-[#22263a] px-3 py-3 text-sm text-white outline-none placeholder:text-[#8c94b0] focus:border-violet-300"/></label>
+            <label className="block"><span className="mb-1.5 block text-[10px] font-black uppercase tracking-wider text-[#aeb7d5]">Your room code</span><input required minLength={4} maxLength={16} pattern="[A-Za-z0-9_-]{4,16}" value={watchRoomCodeDraft} onChange={(event) => setWatchRoomCodeDraft(event.target.value.toUpperCase())} placeholder="MYROOM24" className="w-full rounded-xl border border-[#414760] bg-[#22263a] px-3 py-3 text-sm uppercase tracking-widest text-white outline-none placeholder:text-[#8c94b0] focus:border-violet-300"/><p className="mt-1.5 text-[10px] text-[#737c9a]">4–16 letters, numbers, hyphens or underscores. Codes must be unique.</p></label>
+            {watchRoomError && <p role="alert" className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{watchRoomError}</p>}
+            <button type="submit" disabled={watchRoomBusy || watchRoomNameDraft.trim().length < 2 || watchRoomCodeDraft.trim().length < 4} className="w-full rounded-xl bg-[#8055d6] px-5 py-3.5 text-xs font-black tracking-wider text-white disabled:opacity-50">{watchRoomBusy ? "CREATING…" : "CREATE & ENTER ROOM"}</button>
+          </form>
+        </section>
       </div>}
 
-      {tab === "leaderboard" && <LeaderboardComingSoon />}
+      {themeMenuOpen && (tab === "global" || tab === "watch" || tab === "chat") && <div className="fixed right-3 top-16 z-[95] max-h-[78dvh] w-[min(19rem,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl border border-[#414760] bg-[#1b1f2e] p-3 text-white shadow-2xl">
+        <div className="flex items-center justify-between px-2 pb-2"><p className="text-xs font-black uppercase tracking-wider text-[#aeb7d5]">Choose your theme</p><button type="button" onClick={() => setThemeMenuOpen(false)} className="rounded-lg px-2 py-1 text-white/70">✕</button></div>
+        {ANIME_THEMES.map((item) => <button key={item.id} type="button" onClick={() => void savePersonalTheme(item.id)} disabled={themeSaving} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm hover:bg-[#30364c] ${theme === item.id ? "bg-[#30364c]" : ""}`}><span>{item.emoji}</span><span className="flex-1">{item.label}</span>{theme === item.id && <span>✓</span>}</button>)}
+        
+        
+        {themeMessage && <p className="mt-2 rounded-lg bg-black/20 p-2 text-[11px] text-[#cbd5e1]">{themeMessage}</p>}
+        <p className="mt-2 text-[10px] leading-4 text-[#929ab8]">Only your own display changes.</p>
+      </div>}
+
+      {tab === "leaderboard" && (isPreLaunch ? <div className="mx-auto flex min-h-[55dvh] max-w-3xl flex-col items-center justify-center px-5 text-center"><p className="text-[10px] font-black tracking-[.4em] text-sky-300/60">ANIME ZONE RANKINGS</p><h2 className="mt-4 text-3xl font-black text-white sm:text-5xl">The rankings awaken at midnight</h2><p className="mt-3 text-sm text-slate-400">Your place in the new era will be revealed when Update 2 begins.</p><div className="mt-7 rounded-2xl border border-sky-300/20 bg-[#0b1424] px-6 py-4"><p className="text-3xl font-black tabular-nums text-sky-100">{String(rolloutHours).padStart(2,"0")}:{String(rolloutMinutes).padStart(2,"0")}:{String(rolloutSeconds).padStart(2,"0")}</p><p className="mt-1 text-[9px] font-black tracking-[.25em] text-sky-300/50">UNTIL MIDNIGHT SAST</p></div></div> : profile?.user_id ? <LeaderboardComingSoon client={supabase} userId={profile.user_id} /> : null)}
+
+      {activePeopleOpen && (
+        <div className="fixed inset-0 z-[105] flex items-center justify-center bg-black/80 px-4 py-6 backdrop-blur-sm" onClick={() => setActivePeopleOpen(false)}>
+          <section role="dialog" aria-modal="true" aria-labelledby="active-people-title" className="max-h-[82dvh] w-full max-w-md overflow-hidden rounded-3xl border border-emerald-300/20 bg-[#101a22] text-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+            <header className="flex items-center justify-between border-b border-white/[.08] px-5 py-4"><div><p className="text-[9px] font-black tracking-[.3em] text-emerald-200/60">LIVE COMMUNITY</p><h2 id="active-people-title" className="mt-1 text-lg font-black">Active People <span className="text-emerald-300">({activePeople.length})</span></h2></div><button type="button" onClick={() => setActivePeopleOpen(false)} className="rounded-lg px-3 py-2 text-slate-400 hover:bg-white/10">✕</button></header>
+            <div className="max-h-[65dvh] overflow-y-auto p-3">{activePeopleLoading ? <p className="py-12 text-center text-xs text-slate-400">Checking who's online…</p> : activePeople.length === 0 ? <p className="py-12 text-center text-xs text-slate-400">No members have been active in the last two minutes.</p> : <div className="space-y-1">{activePeople.map((person) => <div key={person.user_id} className="flex items-center gap-3 rounded-xl px-3 py-2.5"><div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-emerald-300/20 bg-[#253341] text-xs font-black">{person.avatar_url ? <img src={person.avatar_url} alt={`${person.username}'s avatar`} className="h-full w-full object-cover" /> : (person.display_name || person.username).charAt(0).toUpperCase()}<span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-[#101a22] bg-emerald-400" /></div><div className="min-w-0 flex-1"><p className="truncate text-xs font-black">{person.display_name || person.username}</p><p className="truncate text-[10px] text-slate-500">@{person.username}</p></div><span className="text-[9px] font-black text-emerald-300">ONLINE</span></div>)}</div>}</div>
+            <footer className="border-t border-white/[.08] p-3"><button type="button" onClick={() => void loadActivePeople()} disabled={activePeopleLoading} className="w-full rounded-xl border border-emerald-300/20 bg-emerald-300/[.08] px-4 py-2.5 text-xs font-black text-emerald-100 disabled:opacity-50">{activePeopleLoading ? "Refreshing…" : "↻ Refresh active members"}</button><p className="mt-2 text-center text-[9px] text-slate-600">Active means seen in Anime Zone within the last 2 minutes.</p></footer>
+          </section>
+        </div>
+      )}
 
       {selectedGlobalMember && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 px-4 py-6 backdrop-blur-sm" onClick={() => setSelectedGlobalMember(null)}>
@@ -3213,7 +3583,7 @@ if (insertedMessage?.id) {
                   </div>
 
                   <div className="relative z-10 -mt-10 px-4 pb-2">
-                    <div className="relative flex h-20 w-20 items-center justify-center overflow-hidden rounded-2xl border-4 border-white bg-[#e9e7ff] text-4xl shadow-md">
+                    <div className="relative flex h-20 w-20 items-center justify-center overflow-visible rounded-2xl border-4 border-white bg-[#e9e7ff] text-4xl shadow-md">
                       {avatarPreview || profile?.avatar_url ? (
                         <img
                           src={avatarPreview || profile?.avatar_url || ""}
@@ -3223,6 +3593,7 @@ if (insertedMessage?.id) {
                       ) : (
                         <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />
                       )}
+                      {isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-2 -top-3 z-20 flex h-8 w-8 items-center justify-center rounded-full border-2 border-cyan-100 bg-gradient-to-br from-[#0ea5e9] to-[#172554] text-lg text-white shadow-[0_0_22px_7px_rgba(56,189,248,.8)]">♛</span>}
                     </div>
                   </div>
                 </div>
@@ -3231,6 +3602,7 @@ if (insertedMessage?.id) {
                   {profile?.display_name || username}
                 </h3>
                 <p className="text-sm text-[#78a0ba]">@{username}</p>
+                {isShadowMonarch && <div className="mt-4 overflow-hidden rounded-2xl border border-sky-300/60 bg-gradient-to-r from-[#061a35] via-[#0b4b78] to-[#061a35] p-[1px] shadow-[0_0_30px_rgba(14,165,233,.45)]"><div className="rounded-2xl bg-[#07182c]/95 px-4 py-3 text-center"><p className="text-[9px] font-black tracking-[.42em] text-cyan-200">ANIME ZONE · SUPREME TITLE</p><p className="mt-1 text-xl font-black tracking-[.12em] text-white drop-shadow-[0_0_12px_rgba(56,189,248,.95)]">♛ SHADOW MONARCH ♛</p><p className="mt-1 text-[9px] font-bold tracking-[.22em] text-sky-200/80">THE HIGHEST AZ RANK</p></div></div>}
 
                 {editingProfile ? (
                   <>
@@ -3447,6 +3819,13 @@ if (insertedMessage?.id) {
             <span className="text-xl">🏠</span>
             Lobby
           </button>
+          {!isPreLaunch && <button
+            onClick={() => setTab("chat")}
+            className={`relative flex flex-col items-center gap-1 rounded-xl px-2 py-2 text-[11px] font-bold transition ${tab === "chat" ? "bg-[#30334d] text-white" : "text-[#9ba2bc]"}`}
+          >
+            <span className="relative text-xl">💬{unreadMessageCount > 0 && <span className="absolute -right-4 -top-3 min-w-5 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-black leading-4 text-white">{unreadMessageCount > 9 ? "9+" : unreadMessageCount}</span>}</span>
+            Chat
+          </button>}
           <button
             onClick={() => setTab("global")}
             className={`flex flex-col items-center gap-1 rounded-xl px-2 py-2 text-[11px] font-bold transition ${tab === "global" ? "bg-[#30334d] text-white" : "text-[#9ba2bc]"}`}
@@ -3454,6 +3833,13 @@ if (insertedMessage?.id) {
             <span className="relative text-xl">🌐{unreadMentionCount > 0 && <span className="absolute -right-4 -top-3 min-w-5 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-black leading-4 text-white">{unreadMentionCount}</span>}</span>
             Global
           </button>
+          {!isPreLaunch && <button
+            onClick={() => setTab("watch")}
+            className={`flex flex-col items-center gap-1 rounded-xl px-2 py-2 text-[11px] font-bold transition ${tab === "watch" ? "bg-[#30334d] text-white" : "text-[#9ba2bc]"}`}
+          >
+            <span className="text-xl">▶️</span>
+            Watch
+          </button>}
           <button
             onClick={() => setTab("leaderboard")}
             className={`flex flex-col items-center gap-1 rounded-xl px-2 py-2 text-[11px] font-bold transition ${tab === "leaderboard" ? "bg-[#30334d] text-white" : "text-[#9ba2bc]"}`}
