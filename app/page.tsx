@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent, ReactNode } from "react";
-import { LiveKitRoom, VideoTrack, useLocalParticipant, useTracks } from "@livekit/components-react";
+import { LiveKitRoom, RoomAudioRenderer, VideoTrack, useLocalParticipant, useParticipants, useTracks } from "@livekit/components-react";
 import { Track } from "livekit-client";
 import { createClient } from "../src/lib/client";
 import NotificationPrompt from "../src/components/NotificationPrompt";
@@ -86,6 +86,7 @@ type GlobalMessage = {
   reply_to?: string | null;
   reply_username?: string | null;
   reply_preview?: string | null;
+  leaderboardRanks?: { az: number | null; exp: number | null; time: number | null };
 };
 
 type WatchRoom = {
@@ -501,7 +502,9 @@ function LeaderboardComingSoon({ client, userId }: { client: ReturnType<typeof c
     : Math.max(0, Number(score) || 0).toLocaleString();
 
   const podium = [1, 2, 3].map((rank) => rows.find((row) => row.rank === rank)).filter(Boolean) as LeaderboardRow[];
-  const crownName = (rank: number) => rank === 1 ? "SHADOW MONARCH" : rank === 2 ? "ELITE HUNTER" : "ELITE HUNTER";
+  const crownName = (rank: number) => rank === 1
+    ? (category === "az" ? "SHADOW MONARCH" : category === "time" ? "BERU" : "1ST PLACE")
+    : rank === 2 ? "SILVER CROWN" : "BRONZE CROWN";
   const avatar = (row: LeaderboardRow, size: string) => <div className={`relative flex ${size} shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-sky-300/50 bg-[#101b32] text-lg font-black text-sky-100 shadow-[0_0_25px_rgba(14,165,233,.22)]`}>
     {row.avatar_url ? <img src={row.avatar_url} alt={`${row.username}'s avatar`} className="h-full w-full object-cover" /> : (row.display_name || row.username || "?").charAt(0).toUpperCase()}
   </div>;
@@ -512,7 +515,7 @@ function LeaderboardComingSoon({ client, userId }: { client: ReturnType<typeof c
       <div className="text-center">
         <p className="text-[9px] font-black tracking-[.55em] text-sky-300/70 sm:text-[10px]">ANIME ZONE · HUNTER ASSOCIATION</p>
         <h1 className="mt-2 text-3xl font-black tracking-[.08em] sm:text-5xl">HUNTER <span className="text-sky-300">RANKINGS</span></h1>
-        <p className="mt-2 text-[10px] font-bold tracking-[.25em] text-slate-400">RISE THROUGH THE RANKS. CLAIM YOUR TITLE.</p>
+        <p className="mt-2 text-[10px] font-bold tracking-[.25em] text-slate-400">WEEKLY HUNTER SEASON · SCORES RESET EVERY MONDAY</p>
       </div>
 
       <div className="mx-auto mt-7 flex max-w-xl items-center gap-2 rounded-2xl border border-sky-300/20 bg-[#0b172b]/90 p-2 shadow-[0_0_35px_rgba(0,125,255,.09)]">
@@ -543,7 +546,7 @@ function LeaderboardComingSoon({ client, userId }: { client: ReturnType<typeof c
                 <div aria-hidden="true" className="pointer-events-none absolute -inset-3 -z-0 rounded-[1.4rem] bg-sky-400/15 blur-2xl animate-pulse" />
                 <div aria-hidden="true" className="pointer-events-none absolute left-1/2 top-[4.2rem] z-0 h-28 w-28 -translate-x-1/2 rounded-full bg-[radial-gradient(circle,rgba(56,189,248,.38)_0%,rgba(14,165,233,.16)_42%,transparent_72%)] blur-md animate-pulse sm:top-[4.5rem] sm:h-36 sm:w-36" />
               </>}
-              <span className={`relative z-10 text-xl ${rank === 1 ? "text-sky-200 drop-shadow-[0_0_12px_rgba(56,189,248,.95)]" : rank === 2 ? "text-slate-200" : "text-orange-200"}`}>{rank === 1 ? "♛" : rank === 2 ? "✦" : "✧"}</span>
+              <span aria-label={rank === 1 ? "Gold crown" : rank === 2 ? "Silver crown" : "Bronze crown"} className={`relative z-10 text-2xl ${rank === 1 ? "text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,.65)]" : rank === 2 ? "text-slate-200 drop-shadow-[0_0_10px_rgba(226,232,240,.35)]" : "text-orange-300 drop-shadow-[0_0_10px_rgba(251,146,60,.35)]"}`}>♛</span>
               {row && rank === 1 ? <div className="relative z-10 my-2 flex h-20 w-20 items-center justify-center sm:h-24 sm:w-24">
                 <div aria-hidden="true" className="absolute inset-0 rounded-full border border-sky-200/70 shadow-[0_0_12px_rgba(56,189,248,.9),0_0_30px_rgba(14,165,233,.75),inset_0_0_18px_rgba(56,189,248,.35)] animate-[spin_9s_linear_infinite]" />
                 <div aria-hidden="true" className="absolute -inset-2 rounded-full bg-sky-400/25 blur-lg animate-pulse" />
@@ -564,7 +567,7 @@ function LeaderboardComingSoon({ client, userId }: { client: ReturnType<typeof c
           <div className="flex items-center justify-between border-b border-white/[.07] px-4 py-3"><div><p className="text-xs font-black tracking-[.18em]">HUNTER REGISTER</p><p className="mt-1 text-[9px] text-slate-500">{rows.length} ranked hunters</p></div><span className="rounded-lg border border-sky-300/20 bg-sky-300/5 px-2 py-1 text-[9px] font-black tracking-wider text-sky-200">{categoryName}</span></div>
           {loading ? <p className="px-4 py-10 text-center text-xs text-slate-500">Syncing hunter records…</p> : rows.length === 0 ? <p className="px-4 py-10 text-center text-xs text-slate-500">No hunters have joined this ranking yet.</p> : <div className="divide-y divide-white/[.06]">{rows.map((row) => <div key={row.user_id} className={`flex min-w-0 items-center gap-3 px-3 py-3 sm:px-5 ${row.rank === 1 ? "bg-sky-400/[.07]" : ""}`}>
             <span className={`w-7 shrink-0 text-center text-xs font-black tabular-nums ${row.rank <= 3 ? "text-sky-200" : "text-slate-500"}`}>{String(row.rank).padStart(2,"0")}</span>
-            <div className="relative">{avatar(row, "h-10 w-10")}{row.rank === 1 && category === "az" && <span title="Shadow Monarch" className="absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full border border-sky-200/60 bg-[#0b2b4b] text-[9px] text-sky-100">♛</span>}{row.rank === 1 && category === "time" && <span title="Beru" className="absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full border border-fuchsia-200/50 bg-[#321d43] text-[9px] text-fuchsia-100">✦</span>}</div>
+            <div className="relative">{avatar(row, "h-10 w-10")}{row.rank === 1 && category === "az" && <span title="Shadow Monarch · Gold crown" className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border border-amber-200/70 bg-[#392b08] text-[11px] text-amber-200">♛</span>}{row.rank === 2 && <span title="Silver crown · 2nd place" className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border border-slate-200/70 bg-[#29313d] text-[11px] text-slate-100">♛</span>}{row.rank === 3 && <span title="Bronze crown · 3rd place" className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border border-orange-300/70 bg-[#3b2415] text-[11px] text-orange-200">♛</span>}{row.rank === 1 && category === "time" && <span title="Beru" className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border border-fuchsia-200/50 bg-[#321d43] text-[9px] text-fuchsia-100">✦</span>}</div>
             <div className="min-w-0 flex-1"><p className="truncate text-xs font-black text-white">{row.display_name || row.username}</p><p className="truncate text-[10px] text-slate-500">@{row.username}{row.rank === 1 && category === "az" ? " · SHADOW MONARCH" : row.rank === 1 && category === "time" ? " · BERU" : ""}</p></div>
             <p className="shrink-0 text-right text-xs font-black tabular-nums text-sky-200">{formatScore(row.score)}</p>
           </div>)}</div>}
@@ -641,14 +644,95 @@ function LiveKitBroadcastPanel({ isAdmin }: { isAdmin: boolean }) {
   </LiveKitRoom>;
 }
 
+function DMVoiceControls({ friendName, onLeave }: { friendName: string; onLeave: () => void }) {
+  const { localParticipant } = useLocalParticipant();
+  const participants = useParticipants();
+  const [micEnabled, setMicEnabled] = useState(false);
+  const [micBusy, setMicBusy] = useState(false);
+  const [micError, setMicError] = useState("");
+  const remoteParticipants = participants.filter((participant) => participant.identity !== localParticipant.identity);
+  const remoteSpeaking = remoteParticipants.some((participant) => participant.isSpeaking);
+
+  async function toggleMicrophone() {
+    if (micBusy) return;
+    setMicBusy(true);
+    setMicError("");
+    try {
+      // The microphone is requested only after the user explicitly presses this button.
+      await localParticipant.setMicrophoneEnabled(!micEnabled);
+      setMicEnabled((current) => !current);
+    } catch (error) {
+      setMicError(error instanceof Error ? error.message : "Microphone permission was denied or unavailable.");
+    } finally {
+      setMicBusy(false);
+    }
+  }
+
+  return <div className="fixed inset-0 z-[160] flex items-center justify-center bg-[#050711]/95 p-4 backdrop-blur-xl">
+    <div className="w-full max-w-md rounded-[2rem] border border-violet-300/20 bg-gradient-to-b from-[#20243a] to-[#10121b] p-6 text-center text-white shadow-[0_25px_90px_rgba(0,0,0,.65)]">
+      <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-full border border-violet-300/30 bg-violet-500/10 text-4xl">☎</div>
+      <p className="mt-5 text-[10px] font-black tracking-[.3em] text-violet-200/70">ANIME ZONE VOICE</p>
+      <h2 className="mt-2 text-2xl font-black">{friendName}</h2>
+      <p className="mt-2 text-sm text-slate-400">{remoteParticipants.length ? (remoteSpeaking ? "They're speaking" : "Connected · voice call active") : "Waiting for them to join…"}</p>
+      <div className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-300"><span className={`h-2.5 w-2.5 rounded-full ${remoteSpeaking ? "animate-pulse bg-emerald-400" : "bg-slate-500"}`} />{remoteParticipants.length ? "Friend connected" : "Invite sent"}</div>
+      <div className="mt-8 flex items-center justify-center gap-4">
+        <button type="button" onClick={() => void toggleMicrophone()} disabled={micBusy} className={`flex h-16 w-16 items-center justify-center rounded-full border text-2xl transition ${micEnabled ? "border-emerald-300/40 bg-emerald-500/20 text-emerald-100" : "border-white/10 bg-[#30354b] text-white"}`} aria-label={micEnabled ? "Mute microphone" : "Unmute microphone"}>{micEnabled ? "🎙️" : "🔇"}</button>
+        <button type="button" onClick={onLeave} className="flex h-16 w-16 items-center justify-center rounded-full bg-rose-600 text-2xl text-white shadow-lg shadow-rose-950/40 transition hover:bg-rose-500" aria-label="End voice call">✕</button>
+      </div>
+      <p className="mt-3 text-[11px] text-slate-400">{micEnabled ? "Microphone on · tap to mute" : "You're muted · tap to enable your microphone"}</p>
+      {micError && <p role="alert" className="mt-3 rounded-xl border border-rose-400/20 bg-rose-500/10 p-3 text-xs text-rose-200">{micError}</p>}
+      <p className="mt-5 text-[10px] leading-5 text-slate-500">Your microphone stays off until you choose to enable it. Camera and screen sharing are disabled for this call.</p>
+    </div>
+  </div>;
+}
+
+function DMVoiceCall({ friendId, friendName, onLeave }: { friendId: string; friendName: string; onLeave: () => void }) {
+  const [token, setToken] = useState("");
+  const [serverUrl, setServerUrl] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function connect() {
+      try {
+        const response = await fetch("/api/livekit/dm-token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ friendId }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not start the voice call.");
+        if (!result.token || !result.serverUrl) throw new Error("LiveKit returned an incomplete voice connection.");
+        if (!cancelled) { setToken(result.token); setServerUrl(result.serverUrl); }
+      } catch (cause) {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : "Could not connect to voice chat.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void connect();
+    return () => { cancelled = true; };
+  }, [friendId]);
+
+  if (loading) return <div className="fixed inset-0 z-[160] flex items-center justify-center bg-[#050711]/95 p-6 text-center text-sm text-white">Connecting to secure voice room…</div>;
+  if (error || !token || !serverUrl) return <div className="fixed inset-0 z-[160] flex items-center justify-center bg-[#050711]/95 p-4"><div className="w-full max-w-sm rounded-3xl border border-rose-300/20 bg-[#171a27] p-6 text-center text-white"><p className="text-lg font-black">Voice call unavailable</p><p className="mt-2 break-words text-sm text-rose-200">{error || "Could not create a voice connection."}</p><button type="button" onClick={onLeave} className="mt-5 rounded-xl bg-[#343953] px-5 py-3 text-sm font-bold">Close</button></div></div>;
+
+  return <LiveKitRoom serverUrl={serverUrl} token={token} connect={true} audio={false} video={false} className="contents" onError={(cause) => setError(cause.message)}>
+    <RoomAudioRenderer />
+    <DMVoiceControls friendName={friendName} onLeave={onLeave} />
+  </LiveKitRoom>;
+}
+
 export default function Home() {
   const [supabase] = useState(() => createClient());
 
   const [screen, setScreen] = useState<Screen>("welcome");
   const [tab, setTab] = useState<Tab>("lobby");
   const [rolloutNow, setRolloutNow] = useState<number | null>(null);
+  const [prelaunchBypass, setPrelaunchBypass] = useState(false);
   const rolloutEnd = Date.parse("2026-12-01T00:00:00+02:00");
-  const isPreLaunch = rolloutNow !== null && rolloutNow < rolloutEnd;
+  const isPreLaunch = rolloutNow !== null && rolloutNow < rolloutEnd && !prelaunchBypass;
   const rolloutRemaining = Math.max(0, rolloutEnd - (rolloutNow ?? Date.now()));
   const rolloutDays = Math.floor(rolloutRemaining / 86400000);
   const rolloutHours = Math.floor((rolloutRemaining % 86400000) / 3600000);
@@ -660,6 +744,24 @@ export default function Home() {
     update();
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  // The server checks the visitor IP. The allowed IP is never shipped in this client bundle.
+  useEffect(() => {
+    let cancelled = false;
+    const checkAccess = async () => {
+      try {
+        const response = await fetch("/api/prelaunch-access", { cache: "no-store" });
+        if (!response.ok) return;
+        const result = await response.json();
+        if (!cancelled) setPrelaunchBypass(result?.allowed === true);
+      } catch {
+        // If the check fails, keep the normal countdown restrictions in place.
+      }
+    };
+    void checkAccess();
+    const refresh = window.setInterval(() => void checkAccess(), 60000);
+    return () => { cancelled = true; window.clearInterval(refresh); };
   }, []);
 
   useEffect(() => {
@@ -715,6 +817,10 @@ export default function Home() {
   const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
   const [profileError, setProfileError] = useState("");
+  const [azBalance, setAzBalance] = useState(0);
+  const [azTransactions, setAzTransactions] = useState<{ id: string; amount: number; description: string; created_at: string }[]>([]);
+  const [azWalletLoading, setAzWalletLoading] = useState(false);
+  const [dailyAzNotice, setDailyAzNotice] = useState("");
 
   // Profile popup and instant image previews
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
@@ -743,6 +849,10 @@ export default function Home() {
   const [chatLoading, setChatLoading] = useState(false);
   const [chatSending, setChatSending] = useState(false);
   const [chatError, setChatError] = useState("");
+  const [dmCallOpen, setDmCallOpen] = useState(false);
+  const [dmCallError, setDmCallError] = useState("");
+  const [incomingDmCall, setIncomingDmCall] = useState<{ from: string; displayName: string } | null>(null);
+  const dmCallChannelRef = useRef<any>(null);
   const [unreadMessageCount, setUnreadMessageCount] = useState(0);
   const [globalMessages, setGlobalMessages] = useState<GlobalMessage[]>([]);
   const [globalDraft, setGlobalDraft] = useState("");
@@ -800,6 +910,7 @@ export default function Home() {
   const [themeSaving, setThemeSaving] = useState(false);
   const [themeMessage, setThemeMessage] = useState("");
   const [isShadowMonarch, setIsShadowMonarch] = useState(false);
+  const [myLeaderboardRanks, setMyLeaderboardRanks] = useState<{ az: number | null; exp: number | null; time: number | null }>({ az: null, exp: null, time: null });
   const [avatarZoomUrl, setAvatarZoomUrl] = useState<string | null>(null);
   const [deletingSuggestionId, setDeletingSuggestionId] = useState<string | null>(null);
   const [deletingGlobalMessageId, setDeletingGlobalMessageId] = useState<string | null>(null);
@@ -828,6 +939,7 @@ export default function Home() {
 
   useEffect(() => {
     if (!profileMenuOpen) return;
+    void loadAzWallet();
     let cancelled = false;
 
     async function loadNotificationPreference() {
@@ -989,6 +1101,59 @@ export default function Home() {
     }
   }
 
+  async function loadAzWallet(userId?: string) {
+    setAzWalletLoading(true);
+    try {
+      let id = userId;
+      if (!id) {
+        const { data: auth } = await supabase.auth.getUser();
+        id = auth.user?.id;
+      }
+      if (!id) return;
+      const [{ data: member, error: memberError }, { data: transactions, error: transactionError }] = await Promise.all([
+        supabase.from("anime_leaderboard_members").select("az_balance").eq("user_id", id).maybeSingle(),
+        supabase.from("anime_az_transactions").select("id, amount, description, created_at").eq("user_id", id).order("created_at", { ascending: false }).limit(5),
+      ]);
+      if (memberError) throw memberError;
+      if (transactionError) throw transactionError;
+      setAzBalance(Number(member?.az_balance || 0));
+      setAzTransactions((transactions || []) as { id: string; amount: number; description: string; created_at: string }[]);
+    } catch (err) {
+      // The profile remains usable if the wallet migration has not been run yet.
+      console.warn("AZ wallet is not available yet:", err);
+    } finally {
+      setAzWalletLoading(false);
+    }
+  }
+
+  async function claimDailyAzReward(userId: string) {
+    try {
+      const { data, error: rewardError } = await supabase.rpc("anime_az_claim_daily_login");
+      if (rewardError) throw rewardError;
+      const result = data as { rewarded?: boolean; balance?: number } | null;
+      if (typeof result?.balance === "number") setAzBalance(result.balance);
+      if (result?.rewarded) setDailyAzNotice("Daily login reward: +20 AZ added to your wallet.");
+      else setDailyAzNotice("Your daily +20 AZ reward has already been claimed.");
+      await loadAzWallet(userId);
+    } catch (err) {
+      console.warn("Daily AZ reward is not available yet:", err);
+    }
+  }
+
+  async function awardMessageAz(sourceType: "dm" | "global", messageId: string) {
+    try {
+      const { error: rewardError } = await supabase.rpc("anime_az_reward_message", {
+        p_source_type: sourceType,
+        p_message_id: messageId,
+      });
+      if (rewardError) throw rewardError;
+      await loadAzWallet();
+    } catch (err) {
+      // Sending the message must still succeed if the reward service is unavailable.
+      console.warn("AZ message reward could not be recorded:", err);
+    }
+  }
+
   // Create or load the user's profile.
   async function loadProfile() {
     setProfileLoading(true);
@@ -1033,6 +1198,7 @@ export default function Home() {
       setDisplayName(currentProfile.display_name || username);
       setBio(currentProfile.bio || "");
 
+      await claimDailyAzReward(user.id);
       await updateLastSeen(user.id);
     } catch (err) {
       console.error("Profile loading error:", err);
@@ -1218,6 +1384,60 @@ export default function Home() {
 
   const selectedChatFriend = friends.find((friend) => friend.user_id === selectedChatFriendId) ?? null;
 
+  useEffect(() => {
+    const currentUserId = profile?.user_id;
+    if (screen !== "lobby" || tab !== "chat" || !currentUserId || !selectedChatFriendId) return;
+    const pair = [currentUserId, selectedChatFriendId].sort().join("-");
+    const channel = supabase.channel(`anime-dm-call-${pair}`, { config: { broadcast: { self: false } } });
+    dmCallChannelRef.current = channel;
+    channel
+      .on("broadcast", { event: "invite" }, ({ payload }) => {
+        if (payload?.from === selectedChatFriendId) {
+          setIncomingDmCall({ from: payload.from, displayName: String(payload.displayName || selectedChatFriend?.display_name || selectedChatFriend?.username || "Your friend") });
+        }
+      })
+      .on("broadcast", { event: "ended" }, ({ payload }) => {
+        if (payload?.from === selectedChatFriendId) {
+          setDmCallOpen(false);
+          setIncomingDmCall(null);
+        }
+      })
+      .on("broadcast", { event: "declined" }, ({ payload }) => {
+        if (payload?.from === selectedChatFriendId) {
+          setDmCallOpen(false);
+          setDmCallError(`${selectedChatFriend?.display_name || selectedChatFriend?.username || "Your friend"} declined the call.`);
+        }
+      })
+      .subscribe();
+    return () => {
+      dmCallChannelRef.current = null;
+      setIncomingDmCall(null);
+      void supabase.removeChannel(channel);
+    };
+  }, [supabase, screen, tab, profile?.user_id, selectedChatFriendId, selectedChatFriend?.display_name, selectedChatFriend?.username]);
+
+  async function startDmVoiceCall() {
+    if (!selectedChatFriend || dmCallOpen) return;
+    setDmCallError("");
+    const channel = dmCallChannelRef.current;
+    if (channel) {
+      const result = await channel.send({ type: "broadcast", event: "invite", payload: { from: profile?.user_id, displayName: profile?.display_name || username } });
+      if (result !== "ok") setDmCallError("Call invite could not be delivered. Ask your friend to open this chat and try again.");
+    } else {
+      setDmCallError("The call channel is still connecting. Try again in a moment.");
+      return;
+    }
+    setDmCallOpen(true);
+  }
+
+  async function endDmVoiceCall() {
+    if (dmCallChannelRef.current && profile?.user_id) {
+      await dmCallChannelRef.current.send({ type: "broadcast", event: "ended", payload: { from: profile.user_id } });
+    }
+    setDmCallOpen(false);
+    setIncomingDmCall(null);
+  }
+
   async function loadUnreadMessages(currentUserId?: string) {
     try {
       let id = currentUserId;
@@ -1340,6 +1560,7 @@ if (insertError) throw insertError;
 
 if (insertedMessage?.id) {
   await requestDmPush(insertedMessage.id);
+  await awardMessageAz("dm", insertedMessage.id);
 }
       if (insertError) throw insertError;
 
@@ -1440,7 +1661,10 @@ if (insertedMessage?.id) {
 
   useEffect(() => {
     const element = chatScrollRef.current;
-    if (element) element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+    if (!element) return;
+    const distanceFromBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
+    // Keep the latest messages in view, but don't yank someone away from older messages they're reading.
+    if (distanceFromBottom < 180) element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
   }, [chatMessages]);
 
   async function loadGlobalMessages() {
@@ -1562,10 +1786,13 @@ if (insertedMessage?.id) {
       const { data: auth, error: authError } = await supabase.auth.getUser();
       if (authError) throw authError;
       if (!auth.user) throw new Error("Please sign in again.");
-      const { error: insertError } = await supabase
+      const { data: insertedMessage, error: insertError } = await supabase
         .from("anime_global_messages")
-        .insert({ user_id: auth.user.id, content, reply_to: globalReplyTo?.id || null });
+        .insert({ user_id: auth.user.id, content, reply_to: globalReplyTo?.id || null })
+        .select("id")
+        .single();
       if (insertError) throw insertError;
+      if (insertedMessage?.id) await awardMessageAz("global", insertedMessage.id);
       setGlobalDraft("");
       setGlobalReplyTo(null);
       setMentionSuggestions([]);
@@ -1945,6 +2172,25 @@ if (insertedMessage?.id) {
         supabase.from("anime_profiles").select("display_name, bio, avatar_url, banner_url, last_seen_at").eq("user_id", userId).maybeSingle(),
       ]);
       const resolvedUsername = name?.username || fallbackUsername;
+      let leaderboardRanks: { az: number | null; exp: number | null; time: number | null } = { az: null, exp: null, time: null };
+      try {
+        const [azResult, expResult, timeResult] = await Promise.all([
+          supabase.rpc("anime_leaderboard_get", { p_category: "az" }),
+          supabase.rpc("anime_leaderboard_get", { p_category: "exp" }),
+          supabase.rpc("anime_leaderboard_get", { p_category: "time" }),
+        ]);
+        if (azResult.error) throw azResult.error;
+        if (expResult.error) throw expResult.error;
+        if (timeResult.error) throw timeResult.error;
+        const findRank = (result: typeof azResult) => {
+          const row = Array.isArray(result.data) ? result.data.find((entry: { user_id?: string }) => entry.user_id === userId) : null;
+          return row && Number.isFinite(Number(row.rank)) ? Number(row.rank) : null;
+        };
+        leaderboardRanks = { az: findRank(azResult), exp: findRank(expResult), time: findRank(timeResult) };
+      } catch (rankError) {
+        // Keep the profile usable if leaderboard data is temporarily unavailable.
+        console.warn("Could not load this member's leaderboard ranks:", rankError);
+      }
       setSelectedGlobalMember({
         id: `profile-${userId}`,
         user_id: userId,
@@ -1956,6 +2202,7 @@ if (insertedMessage?.id) {
         banner_url: person?.banner_url || null,
         bio: person?.bio || "",
         last_seen_at: person?.last_seen_at || null,
+        leaderboardRanks,
       });
     } catch (err) {
       console.error("Member profile loading error:", err);
@@ -2184,9 +2431,18 @@ if (insertedMessage?.id) {
     if (!profile?.user_id || screen !== "lobby") { setIsShadowMonarch(false); return; }
     let active = true;
     const refreshMonarch = async () => {
-      const { data, error } = await supabase.rpc("anime_leaderboard_get", { p_category: "az" });
-      if (!active || error) return;
-      const leader = Array.isArray(data) ? data.find((row: { rank?: number }) => row.rank === 1) : null;
+      const [azResult, expResult, timeResult] = await Promise.all([
+        supabase.rpc("anime_leaderboard_get", { p_category: "az" }),
+        supabase.rpc("anime_leaderboard_get", { p_category: "exp" }),
+        supabase.rpc("anime_leaderboard_get", { p_category: "time" }),
+      ]);
+      if (!active || azResult.error || expResult.error || timeResult.error) return;
+      const findRank = (result: typeof azResult) => {
+        const row = Array.isArray(result.data) ? result.data.find((item: { user_id?: string }) => item.user_id === profile.user_id) : null;
+        return row && Number.isFinite(Number(row.rank)) ? Number(row.rank) : null;
+      };
+      setMyLeaderboardRanks({ az: findRank(azResult), exp: findRank(expResult), time: findRank(timeResult) });
+      const leader = Array.isArray(azResult.data) ? azResult.data.find((row: { rank?: number }) => row.rank === 1) : null;
       setIsShadowMonarch(Boolean(leader && leader.user_id === profile.user_id));
     };
     void refreshMonarch();
@@ -3208,7 +3464,7 @@ if (insertedMessage?.id) {
               setProfileError(""); setProfileMenuOpen(true); setEditingProfile(false);
             }} aria-label="Open your profile" className="relative h-12 w-12 shrink-0 overflow-visible rounded-full border-2 border-[#7771a8] bg-[#272a3a] shadow-lg">
               <span className="block h-full w-full overflow-hidden rounded-full">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />}</span>
-              {isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full border border-cyan-200 bg-[#082a49] text-[11px] text-cyan-100 shadow-[0_0_14px_4px_rgba(56,189,248,.75)]">♛</span>}
+              {isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full border border-amber-200 bg-[#392b08] text-[11px] text-amber-200 shadow-[0_0_14px_4px_rgba(251,191,36,.55)]">♛</span>}
             </button>
 {tab !== "lobby" &&             <button type="button" onClick={() => {
               setFriendSearchOpen(true); setFriendSearchTerm(""); setFriendSearchResults([]);
@@ -3327,10 +3583,13 @@ if (insertedMessage?.id) {
                     <button type="button" onClick={() => { setSelectedChatFriendId(""); setChatMenuOpen(false); }} aria-label="Back to friends" className="rounded-xl bg-[#252a3d] px-3 py-2 text-sm font-bold text-white lg:hidden">←</button>
                     <button type="button" onClick={() => openFriendProfile(selectedChatFriend)} className="relative h-11 w-11 shrink-0 overflow-hidden rounded-full bg-[#252a3d] ring-1 ring-white/10">{selectedChatFriend.avatar_url ? <img src={selectedChatFriend.avatar_url} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center font-black text-[#b9a9ff]">{selectedChatFriend.display_name?.charAt(0)?.toUpperCase() || "?"}</span>}<span className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[#171a27] ${selectedChatFriend.last_seen_at && Date.now() - new Date(selectedChatFriend.last_seen_at).getTime() < 90_000 ? "bg-emerald-400" : "bg-slate-500"}`} /></button>
                     <button type="button" onClick={() => openFriendProfile(selectedChatFriend)} className="min-w-0 flex-1 text-left"><span className="block truncate font-black text-white">{selectedChatFriend.display_name || selectedChatFriend.username}</span><span className="block truncate text-xs text-[#929bb8]">@{selectedChatFriend.username} · {getActivityLabel(selectedChatFriend.last_seen_at)}</span></button>
+                    <button type="button" onClick={() => void startDmVoiceCall()} disabled={dmCallOpen} aria-label="Start voice call" title="Voice call" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-300/20 bg-emerald-500/10 text-lg text-emerald-200 transition hover:bg-emerald-500/20 disabled:opacity-50">☎</button>
                     <div className="relative"><button type="button" onClick={() => setChatMenuOpen((open) => !open)} aria-label="Conversation options" className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#414760] bg-[#252a3d] text-xl text-white">⋮</button>
                       {chatMenuOpen && <div className="absolute right-0 top-12 z-50 w-48 overflow-hidden rounded-xl border border-[#414760] bg-[#202437] p-1 shadow-2xl"><button type="button" onClick={() => openFriendProfile(selectedChatFriend)} className="w-full rounded-lg px-3 py-3 text-left text-sm font-semibold text-white hover:bg-[#343953]">View Profile</button><button type="button" onClick={() => void removeChatFriend()} disabled={friendActionLoading === selectedChatFriend.user_id} className="w-full rounded-lg px-3 py-3 text-left text-sm font-semibold text-rose-300 hover:bg-rose-500/10">{friendActionLoading === selectedChatFriend.user_id ? "Removing…" : "Remove Friend"}</button></div>}
                     </div>
                   </header>
+                  {dmCallError && <p role="status" className="shrink-0 border-b border-amber-300/20 bg-amber-500/10 px-4 py-2 text-xs text-amber-100">{dmCallError}</p>}
+                  {incomingDmCall && !dmCallOpen && <div className="flex shrink-0 items-center gap-3 border-b border-emerald-300/20 bg-emerald-500/10 px-4 py-3"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500/20">☎</span><div className="min-w-0 flex-1"><p className="text-sm font-black text-white">Incoming voice call</p><p className="truncate text-xs text-emerald-100/70">{incomingDmCall.displayName} is calling you</p></div><button type="button" onClick={() => { setIncomingDmCall(null); setDmCallOpen(true); }} className="rounded-xl bg-emerald-500 px-3 py-2 text-xs font-black text-white">Accept</button><button type="button" onClick={() => { if (dmCallChannelRef.current && profile?.user_id) void dmCallChannelRef.current.send({ type: "broadcast", event: "declined", payload: { from: profile.user_id } }); setIncomingDmCall(null); }} className="rounded-xl bg-[#343953] px-3 py-2 text-xs font-bold text-white">Decline</button></div>}
                   <div ref={chatScrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-[#10121b] p-4 text-white sm:p-6">
                     {chatMessages.length === 0 && !chatLoading && <div className="mx-auto mb-8 max-w-sm text-center"><div className="mx-auto flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border border-violet-300/30 bg-[#252a3d] text-2xl font-black text-[#b9a9ff]">{selectedChatFriend.avatar_url ? <img src={selectedChatFriend.avatar_url} alt="" className="h-full w-full object-cover" /> : (selectedChatFriend.display_name || selectedChatFriend.username).charAt(0).toUpperCase()}</div><p className="mt-3 font-black text-white">{selectedChatFriend.display_name || selectedChatFriend.username}</p><p className="mt-1 text-xs text-[#858da8]">This is the beginning of your conversation with @{selectedChatFriend.username}.</p></div>}
                     {chatLoading && chatMessages.length === 0 ? <p className="text-center text-sm text-[#858da8]">Loading messages…</p> : chatMessages.map((message) => {
@@ -3352,7 +3611,7 @@ if (insertedMessage?.id) {
           <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 flex min-h-0 flex-col bg-[#10121b] md:static md:mx-auto md:mb-6 md:h-[calc(100dvh-90px)] md:max-w-none md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
             <header className="flex shrink-0 items-center gap-3 border-b border-[#303449] bg-[#171a27] px-4 py-3 sm:px-6 sm:py-4 md:rounded-t-3xl">
               <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#f1eaff] text-xl">🌐</div>
-              <button type="button" onClick={() => { setDisplayName(profile?.display_name || username); setBio(profile?.bio || ""); setProfileError(""); setProfileMenuOpen(true); setEditingProfile(false); }} aria-label="Open your profile" className="relative h-10 w-10 shrink-0 overflow-visible rounded-full border-2 border-[#7771a8] bg-[#272a3a]"><span className="block h-full w-full overflow-hidden rounded-full">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />}</span>{isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-1 -top-2 flex h-4 w-4 items-center justify-center rounded-full border border-cyan-200 bg-[#082a49] text-[9px] text-cyan-100 shadow-[0_0_12px_3px_rgba(56,189,248,.8)]">♛</span>}</button>
+              <button type="button" onClick={() => { setDisplayName(profile?.display_name || username); setBio(profile?.bio || ""); setProfileError(""); setProfileMenuOpen(true); setEditingProfile(false); }} aria-label="Open your profile" className="relative h-10 w-10 shrink-0 overflow-visible rounded-full border-2 border-[#7771a8] bg-[#272a3a]"><span className="block h-full w-full overflow-hidden rounded-full">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />}</span>{isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-1 -top-2 flex h-4 w-4 items-center justify-center rounded-full border border-amber-200 bg-[#392b08] text-[9px] text-amber-200 shadow-[0_0_12px_3px_rgba(251,191,36,.55)]">♛</span>}</button>
               <div className="min-w-0"><h1 className="font-black text-white">Global Chat</h1><p className="text-xs text-[#a2a8c0]">Anime Zone community · Saved messages</p></div>
               <button type="button" onClick={() => setThemeMenuOpen((open) => !open)} className="ml-auto rounded-full border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm text-white" aria-label="Choose theme">🎨</button>
               <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-300">● LIVE</span>{unreadMentionCount > 0 && <button type="button" onClick={() => void markMentionNotificationsRead()} className="rounded-full bg-rose-500 px-2.5 py-1 text-[11px] font-black text-white">🔔 {unreadMentionCount}</button>}
@@ -3364,9 +3623,9 @@ if (insertedMessage?.id) {
               {globalLoading && globalMessages.length === 0 ? <p className="py-12 text-center text-sm text-[#85809d]">Loading messages…</p> : globalMessages.length === 0 ? <div className="py-16 text-center"><p className="text-4xl">💬</p><p className="mt-3 font-bold text-white">It's quiet in here</p><p className="mt-1 text-sm text-[#9993a5]">Start the first conversation.</p></div> : globalMessages.map((message) => {
                 const mine = message.user_id === profile?.user_id;
                 return <div key={message.id} onTouchStart={(event) => { const touch = event.touches[0]; globalTouchStart.current = { x: touch.clientX, y: touch.clientY }; }} onTouchEnd={(event) => { const start = globalTouchStart.current; if (!start) return; const touch = event.changedTouches[0]; const dx = touch.clientX - start.x; const dy = touch.clientY - start.y; if (Math.abs(dx) > 65 && Math.abs(dy) < 45) beginGlobalReply(message); globalTouchStart.current = null; }} className={`group flex w-full items-end gap-2 ${mine ? "justify-end" : "justify-start"}`}>
-                  <div className={`flex shrink-0 flex-col gap-1 ${mine ? "order-2" : ""}`}><button type="button" onClick={() => setSelectedGlobalMember(message)} aria-label={`View ${message.username}'s profile`} className="h-9 w-9 overflow-hidden rounded-full border border-[#414760] bg-[#252a3d]">{message.avatar_url ? <img src={message.avatar_url} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center text-sm text-white">{(message.display_name || message.username).charAt(0).toUpperCase()}</span>}</button>{message.avatar_url && <button type="button" onClick={() => setAvatarZoomUrl(message.avatar_url || null)} aria-label="Zoom profile picture" className="text-[9px] font-bold text-[#aeb7d5]">Zoom</button>}</div>
+                  <div className={`flex shrink-0 flex-col gap-1 ${mine ? "order-2" : ""}`}><button type="button" onClick={() => void openMemberProfile(message.user_id, message.username)} aria-label={`View ${message.username}'s profile`} className="h-9 w-9 overflow-hidden rounded-full border border-[#414760] bg-[#252a3d]">{message.avatar_url ? <img src={message.avatar_url} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center text-sm text-white">{(message.display_name || message.username).charAt(0).toUpperCase()}</span>}</button>{message.avatar_url && <button type="button" onClick={() => setAvatarZoomUrl(message.avatar_url || null)} aria-label="Zoom profile picture" className="text-[9px] font-bold text-[#aeb7d5]">Zoom</button>}</div>
                   <div className={`w-fit max-w-[88%] sm:max-w-[72%] ${mine ? "items-end" : "items-start"}`}>
-                    <button type="button" onClick={() => setSelectedGlobalMember(message)} className={`mb-1 px-2 text-sm font-bold ${mine ? "block text-right text-[#b6a7ff]" : "text-[#aeb7d5]"}`}>{mine ? "You" : message.display_name || <AdminName value={message.username} />} <span className="text-xs font-medium text-[#737c9a]">@<AdminName value={message.username} /></span></button>
+                    <button type="button" onClick={() => void openMemberProfile(message.user_id, message.username)} className={`mb-1 px-2 text-sm font-bold ${mine ? "block text-right text-[#b6a7ff]" : "text-[#aeb7d5]"}`}>{mine ? "You" : message.display_name || <AdminName value={message.username} />} <span className="text-xs font-medium text-[#737c9a]">@<AdminName value={message.username} /></span></button>
                     <div className={`rounded-2xl px-4 py-3 shadow-sm ${mine ? "rounded-br-md bg-[#6554b8] text-white" : "rounded-bl-md border border-[#34394f] bg-[#202437] text-white"}`}>
                       {message.reply_to && <div className="mb-2 rounded-lg border-l-2 border-violet-300/70 bg-black/15 px-3 py-2 text-xs text-white/75"><span className="font-bold">Replying to @{message.reply_username || "member"}</span><p className="mt-1 line-clamp-2">{message.reply_preview || "Original message unavailable"}</p></div>}
                       {getStickerUrl(message.content) ? <img src={getStickerUrl(message.content) || ""} alt="Sticker" className="max-h-52 max-w-full rounded-xl object-contain" /> : <p className="whitespace-pre-wrap break-words text-base leading-7">{message.content.split(/(@[a-zA-Z0-9_]+)/g).map((part, index) => part.startsWith("@") ? <span key={index} className="font-black text-[#d7c8ff]">{part}</span> : part)}</p>}
@@ -3439,6 +3698,7 @@ if (insertedMessage?.id) {
       </div>
 
       {stickerPickerTarget && <StickerPicker onClose={() => setStickerPickerTarget(null)} onSelect={(url) => void sendAnimeZoneSticker(url, stickerPickerTarget)} />}
+      {dmCallOpen && selectedChatFriend && <DMVoiceCall friendId={selectedChatFriend.user_id} friendName={selectedChatFriend.display_name || selectedChatFriend.username} onLeave={() => void endDmVoiceCall()} />}
 
       {watchRoomModalOpen && <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/75 px-4 py-6 backdrop-blur-sm" onClick={() => setWatchRoomModalOpen(false)}>
         <section role="dialog" aria-modal="true" aria-labelledby="create-watch-room-title" className="w-full max-w-md rounded-3xl border border-violet-300/20 bg-[#171a27] p-5 text-white shadow-2xl sm:p-6" onClick={(event) => event.stopPropagation()}>
@@ -3482,6 +3742,13 @@ if (insertedMessage?.id) {
               <button type="button" onClick={() => selectedGlobalMember.avatar_url && setAvatarZoomUrl(selectedGlobalMember.avatar_url)} className="relative z-10 -mt-9 flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-4 border-[#1b1f2e] bg-[#30364c] text-2xl font-black">{selectedGlobalMember.avatar_url ? <img src={selectedGlobalMember.avatar_url} alt="Zoom profile picture" className="h-full w-full object-cover" /> : (selectedGlobalMember.display_name || selectedGlobalMember.username).charAt(0).toUpperCase()}</button>
               <h2 className="mt-3 text-xl font-black">{selectedGlobalMember.display_name || selectedGlobalMember.username}</h2>
               <p className="text-sm text-[#aeb7d5]">@{selectedGlobalMember.username}</p>
+              <div className="mt-4 rounded-2xl border border-sky-300/15 bg-[#111a2b] p-3">
+                <p className="text-[9px] font-black tracking-[.22em] text-sky-200/70">LEADERBOARD RANKS</p>
+                <div className="mt-2 grid grid-cols-3 gap-2">
+                  {[{ label: "AZ COINS", rank: selectedGlobalMember.leaderboardRanks?.az }, { label: "EXP", rank: selectedGlobalMember.leaderboardRanks?.exp }, { label: "TIME", rank: selectedGlobalMember.leaderboardRanks?.time }].map((item) => { const suffix = item.rank === 1 ? "st" : item.rank === 2 ? "nd" : item.rank === 3 ? "rd" : "th"; return <div key={item.label} className="rounded-xl bg-white/[.04] px-2 py-2 text-center"><p className="text-[9px] font-black tracking-wider text-slate-400">{item.label}</p><p className="mt-1 text-sm font-black text-white">{item.rank ? `${item.rank}${suffix}` : "—"}</p></div>; })}
+                </div>
+                <p className="mt-2 text-[9px] text-slate-500">Only members who joined the rankings receive a position.</p>
+              </div>
               <p className="mt-4 whitespace-pre-wrap text-sm leading-6 text-[#e0e3f0]">{selectedGlobalMember.bio || "No bio added yet."}</p>
               <p className="mt-3 text-xs text-[#929bb8]">{formatLastSeen(selectedGlobalMember.last_seen_at || null)}</p>
               {selectedGlobalMember.user_id !== profile?.user_id && (() => { const alreadyFriend = friends.some((friend) => friend.user_id === selectedGlobalMember.user_id); const requestPending = outgoingRequests.some((request) => request.recipient_id === selectedGlobalMember.user_id && request.status === "pending"); const incomingPending = incomingRequests.some((request) => request.sender_id === selectedGlobalMember.user_id && request.status === "pending"); return alreadyFriend ? <div className="mt-5 w-full rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-center text-sm font-black text-emerald-300">✓ Friends</div> : requestPending ? <div className="mt-5 w-full rounded-xl border border-sky-400/40 bg-sky-400/10 px-4 py-3 text-center text-sm font-black text-sky-200">✓ Request Sent</div> : incomingPending ? <button type="button" onClick={() => { const request = incomingRequests.find((item) => item.sender_id === selectedGlobalMember.user_id); if (request) void respondToFriendRequest(request.id, "accepted"); setSelectedGlobalMember(null); }} className="mt-5 w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white">Accept Friend Request</button> : <button type="button" onClick={() => void sendFriendRequest(selectedGlobalMember.user_id)} disabled={friendActionLoading === selectedGlobalMember.user_id} className="mt-5 w-full rounded-xl bg-[#7564d8] px-4 py-3 text-sm font-black text-white disabled:opacity-50">{friendActionLoading === selectedGlobalMember.user_id ? "Sending…" : "＋ Add friend"}</button>; })()}
@@ -3593,7 +3860,7 @@ if (insertedMessage?.id) {
                       ) : (
                         <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />
                       )}
-                      {isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-2 -top-3 z-20 flex h-8 w-8 items-center justify-center rounded-full border-2 border-cyan-100 bg-gradient-to-br from-[#0ea5e9] to-[#172554] text-lg text-white shadow-[0_0_22px_7px_rgba(56,189,248,.8)]">♛</span>}
+                      {isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-2 -top-3 z-20 flex h-8 w-8 items-center justify-center rounded-full border-2 border-amber-200 bg-gradient-to-br from-[#fbbf24] to-[#92400e] text-lg text-[#241504] shadow-[0_0_22px_7px_rgba(251,191,36,.65)]">♛</span>}
                     </div>
                   </div>
                 </div>
@@ -3602,7 +3869,25 @@ if (insertedMessage?.id) {
                   {profile?.display_name || username}
                 </h3>
                 <p className="text-sm text-[#78a0ba]">@{username}</p>
-                {isShadowMonarch && <div className="mt-4 overflow-hidden rounded-2xl border border-sky-300/60 bg-gradient-to-r from-[#061a35] via-[#0b4b78] to-[#061a35] p-[1px] shadow-[0_0_30px_rgba(14,165,233,.45)]"><div className="rounded-2xl bg-[#07182c]/95 px-4 py-3 text-center"><p className="text-[9px] font-black tracking-[.42em] text-cyan-200">ANIME ZONE · SUPREME TITLE</p><p className="mt-1 text-xl font-black tracking-[.12em] text-white drop-shadow-[0_0_12px_rgba(56,189,248,.95)]">♛ SHADOW MONARCH ♛</p><p className="mt-1 text-[9px] font-bold tracking-[.22em] text-sky-200/80">THE HIGHEST AZ RANK</p></div></div>}
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  {[{ label: "AZ COINS", rank: myLeaderboardRanks.az }, { label: "EXP", rank: myLeaderboardRanks.exp }, { label: "TIME", rank: myLeaderboardRanks.time }].map((item) => { const suffix = item.rank === 1 ? "st" : item.rank === 2 ? "nd" : item.rank === 3 ? "rd" : "th"; return <div key={item.label} className="rounded-xl border border-sky-200/10 bg-[#111a2b] px-2 py-2 text-center"><p className="text-[8px] font-black tracking-wider text-slate-400">{item.label}</p><p className="mt-1 text-sm font-black text-white">{item.rank ? `${item.rank}${suffix}` : "—"}</p></div>; })}
+                </div>
+                <div className="mt-5 rounded-2xl border border-amber-300/30 bg-gradient-to-br from-[#171b2b] via-[#20243a] to-[#30233c] p-4 text-white shadow-[0_12px_35px_rgba(15,23,42,.18)]">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[9px] font-black tracking-[.28em] text-amber-200/80">ANIME ZONE WALLET</p>
+                      <p className="mt-1 text-2xl font-black tabular-nums">🪙 {azWalletLoading ? "…" : azBalance.toLocaleString()} <span className="text-xs tracking-wider text-amber-200">AZ</span></p>
+                    </div>
+                    <span className="rounded-xl border border-amber-200/20 bg-amber-200/10 px-3 py-2 text-[10px] font-black text-amber-100">+20 AZ / DAY</span>
+                  </div>
+                  <p className="mt-2 text-[10px] leading-4 text-slate-300">Earn +20 AZ for your first login each day and +5 AZ for each qualifying text message you send.</p>
+                  {dailyAzNotice && <p className="mt-2 text-[10px] font-bold text-emerald-300">{dailyAzNotice}</p>}
+                  <div className="mt-3 border-t border-white/10 pt-3">
+                    <p className="text-[9px] font-black tracking-[.18em] text-slate-400">RECENT WALLET ACTIVITY</p>
+                    {azTransactions.length ? <div className="mt-2 space-y-2">{azTransactions.map((item) => <div key={item.id} className="flex items-center justify-between gap-3 text-[10px]"><span className="min-w-0 truncate text-slate-300">{item.description}</span><span className="shrink-0 font-black text-emerald-300">+{Number(item.amount).toLocaleString()} AZ</span></div>)}</div> : <p className="mt-2 text-[10px] text-slate-500">{azWalletLoading ? "Loading wallet activity…" : "Your AZ activity will appear here."}</p>}
+                  </div>
+                </div>
+                {isShadowMonarch && <div className="mt-4 overflow-hidden rounded-2xl border border-amber-300/60 bg-gradient-to-r from-[#241804] via-[#78500b] to-[#241804] p-[1px] shadow-[0_0_30px_rgba(251,191,36,.35)]"><div className="rounded-2xl bg-[#07182c]/95 px-4 py-3 text-center"><p className="text-[9px] font-black tracking-[.42em] text-amber-200">ANIME ZONE · SUPREME TITLE</p><p className="mt-1 text-xl font-black tracking-[.12em] text-white drop-shadow-[0_0_12px_rgba(251,191,36,.75)]">♛ SHADOW MONARCH ♛</p><p className="mt-1 text-[9px] font-bold tracking-[.22em] text-amber-200/80">THE HIGHEST AZ RANK</p></div></div>}
 
                 {editingProfile ? (
                   <>
