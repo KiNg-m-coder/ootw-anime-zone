@@ -3,8 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent, ReactNode } from "react";
-import { LiveKitRoom, RoomAudioRenderer, VideoTrack, useLocalParticipant, useParticipants, useTracks } from "@livekit/components-react";
-import { Track } from "livekit-client";
+import { LiveKitRoom, RoomAudioRenderer, useLocalParticipant, useParticipants } from "@livekit/components-react";
 import { createClient } from "../src/lib/client";
 import NotificationPrompt from "../src/components/NotificationPrompt";
 import { enablePushNotifications } from "../src/lib/notifications";
@@ -19,14 +18,13 @@ type Screen =
 
 type Tab = "lobby" | "chat" | "global" | "leaderboard" | "watch";
 type ImageType = "avatar" | "banner";
-type AnimeTheme = "light" | "dark" | "neon-blue" | "neon-purple" | "snow-blue" | "rain";
+type AnimeTheme = "light" | "dark" | "neon-blue" | "neon-purple" | "snow-blue";
 const ANIME_THEMES: { id: AnimeTheme; label: string; emoji: string }[] = [
   { id: "light", label: "Light", emoji: "☀️" },
   { id: "dark", label: "Dark", emoji: "🌙" },
   { id: "neon-blue", label: "Neon Blue", emoji: "💠" },
   { id: "neon-purple", label: "Neon Purple", emoji: "💜" },
   { id: "snow-blue", label: "Anime Zone Snow Blue", emoji: "❄️" },
-  { id: "rain", label: "Rain", emoji: "🌧️" },
 ];
 
 type Profile = {
@@ -582,69 +580,7 @@ function LeaderboardComingSoon({ client, userId }: { client: ReturnType<typeof c
   </section>;
 }
 
-function LiveKitScreenShareStage({ isAdmin }: { isAdmin: boolean }) {
-  const screenShares = useTracks([Track.Source.ScreenShare]);
-  const { localParticipant, isScreenShareEnabled } = useLocalParticipant();
-  const [shareError, setShareError] = useState("");
-  const [shareBusy, setShareBusy] = useState(false);
-
-  async function toggleScreenShare() {
-    if (!isAdmin || shareBusy) return;
-    setShareBusy(true);
-    setShareError("");
-    try { await localParticipant.setScreenShareEnabled(!isScreenShareEnabled); }
-    catch (error) { console.error("LiveKit screen share error:", error); setShareError(error instanceof Error ? error.message : "Could not start screen sharing. Check your browser permissions."); }
-    finally { setShareBusy(false); }
-  }
-
-  if (screenShares.length === 0) return isAdmin ? (
-    <div className="flex flex-wrap items-center justify-end gap-2 bg-[#10121b] px-3 py-1.5">
-      {shareError && <span role="alert" className="text-[10px] text-rose-300">{shareError}</span>}
-      <button type="button" onClick={() => void toggleScreenShare()} disabled={shareBusy} className="rounded-lg border border-emerald-300/20 bg-emerald-500/10 px-3 py-1.5 text-[10px] font-black text-emerald-200 disabled:opacity-50">{shareBusy ? "Please wait…" : "▣ Go live · Share screen"}</button>
-    </div>
-  ) : null;
-
-  return <div className="relative h-[min(30dvh,220px)] min-h-28 shrink-0 overflow-hidden border-b border-rose-400/20 bg-black sm:h-[min(34dvh,280px)]">
-    <div className="absolute left-3 top-3 z-10 rounded-full bg-rose-600 px-2.5 py-1 text-[9px] font-black tracking-wider text-white shadow-lg">● ADMIN LIVE</div>
-    {isAdmin && <button type="button" onClick={() => void toggleScreenShare()} disabled={shareBusy} className="absolute right-3 top-3 z-10 rounded-lg bg-black/70 px-3 py-2 text-[10px] font-black text-white backdrop-blur disabled:opacity-50">{shareBusy ? "Please wait…" : "■ Stop sharing"}</button>}
-    <VideoTrack trackRef={screenShares[0]} className="h-full w-full object-contain" />
-    {shareError && <p role="alert" className="absolute bottom-2 left-2 rounded bg-black/80 px-2 py-1 text-[10px] text-rose-200">{shareError}</p>}
-  </div>;
-}
-
-function LiveKitBroadcastPanel({ isAdmin }: { isAdmin: boolean }) {
-  const [token, setToken] = useState("");
-  const [serverUrl, setServerUrl] = useState("");
-  const [connectionError, setConnectionError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [retry, setRetry] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function connectToLiveKit() {
-      setLoading(true); setConnectionError(""); setToken("");
-      try {
-        const response = await fetch("/api/livekit/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role: isAdmin ? "publisher" : "viewer" }) });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || "Could not connect to the live stream.");
-        if (!result.token || !result.serverUrl) throw new Error("LiveKit returned an incomplete connection response.");
-        if (!cancelled) { setToken(result.token); setServerUrl(result.serverUrl); }
-      } catch (error) {
-        console.error("LiveKit connection setup error:", error);
-        if (!cancelled) setConnectionError(error instanceof Error ? error.message : "Could not connect to LiveKit.");
-      } finally { if (!cancelled) setLoading(false); }
-    }
-    void connectToLiveKit();
-    return () => { cancelled = true; };
-  }, [isAdmin, retry]);
-
-  if (loading || !token || !serverUrl) return isAdmin && !loading && connectionError ? <div className="bg-[#10121b] px-3 py-1 text-right text-[10px] text-rose-300">Live screen share unavailable: {connectionError} <button type="button" onClick={() => setRetry((value) => value + 1)} className="ml-2 underline">Retry</button></div> : null;
-  return <LiveKitRoom serverUrl={serverUrl} token={token} connect={true} audio={false} video={false} className="contents" onError={(error) => { console.error("LiveKit room error:", error); setConnectionError(error.message); }}>
-    <LiveKitScreenShareStage isAdmin={isAdmin} />
-  </LiveKitRoom>;
-}
-
-function DMVoiceControls({ friendName, onLeave }: { friendName: string; onLeave: () => void }) {
+function DMVoiceControls({ friendName, minimized, onMinimize, onReturn, onLeave }: { friendName: string; minimized: boolean; onMinimize: () => void; onReturn: () => void; onLeave: () => void }) {
   const { localParticipant } = useLocalParticipant();
   const participants = useParticipants();
   const [micEnabled, setMicEnabled] = useState(false);
@@ -668,9 +604,19 @@ function DMVoiceControls({ friendName, onLeave }: { friendName: string; onLeave:
     }
   }
 
+  if (minimized) return <div className="fixed bottom-[max(92px,calc(env(safe-area-inset-bottom)+82px))] right-3 z-[160] flex max-w-[calc(100vw-24px)] items-center gap-2 rounded-2xl border border-emerald-300/25 bg-[#151b2a]/95 p-2 text-white shadow-[0_12px_50px_rgba(0,0,0,.55)] backdrop-blur-xl sm:right-6">
+    <span className={`ml-1 h-2.5 w-2.5 shrink-0 rounded-full ${remoteSpeaking ? "animate-pulse bg-emerald-400" : "bg-emerald-500"}`} />
+    <button type="button" onClick={onReturn} className="min-w-0 rounded-xl px-2 py-2 text-left hover:bg-white/5" aria-label="Return to voice call">
+      <span className="block max-w-[38vw] truncate text-xs font-black sm:max-w-48">{friendName}</span>
+      <span className="block text-[10px] text-emerald-200/80">📞 Return to call · {remoteParticipants.length ? "Connected" : "Connecting"}</span>
+    </button>
+    <button type="button" onClick={onLeave} aria-label="End voice call" title="End call" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-lg text-white hover:bg-rose-500">✕</button>
+  </div>;
+
   return <div className="fixed inset-0 z-[160] flex items-center justify-center bg-[#050711]/95 p-4 backdrop-blur-xl">
-    <div className="w-full max-w-md rounded-[2rem] border border-violet-300/20 bg-gradient-to-b from-[#20243a] to-[#10121b] p-6 text-center text-white shadow-[0_25px_90px_rgba(0,0,0,.65)]">
-      <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-full border border-violet-300/30 bg-violet-500/10 text-4xl">☎</div>
+    <div className="relative w-full max-w-md rounded-[2rem] border border-violet-300/20 bg-gradient-to-b from-[#20243a] to-[#10121b] p-6 text-center text-white shadow-[0_25px_90px_rgba(0,0,0,.65)]">
+      <button type="button" onClick={onMinimize} aria-label="Minimize call and return to Anime Zone" title="Return to Anime Zone" className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/[.06] text-xl text-slate-200 transition hover:bg-white/10">⌄</button>
+      <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-full border border-violet-300/30 bg-violet-500/10 text-4xl">📞</div>
       <p className="mt-5 text-[10px] font-black tracking-[.3em] text-violet-200/70">ANIME ZONE VOICE</p>
       <h2 className="mt-2 text-2xl font-black">{friendName}</h2>
       <p className="mt-2 text-sm text-slate-400">{remoteParticipants.length ? (remoteSpeaking ? "They're speaking" : "Connected · voice call active") : "Waiting for them to join…"}</p>
@@ -681,12 +627,12 @@ function DMVoiceControls({ friendName, onLeave }: { friendName: string; onLeave:
       </div>
       <p className="mt-3 text-[11px] text-slate-400">{micEnabled ? "Microphone on · tap to mute" : "You're muted · tap to enable your microphone"}</p>
       {micError && <p role="alert" className="mt-3 rounded-xl border border-rose-400/20 bg-rose-500/10 p-3 text-xs text-rose-200">{micError}</p>}
-      <p className="mt-5 text-[10px] leading-5 text-slate-500">Your microphone stays off until you choose to enable it. Camera and screen sharing are disabled for this call.</p>
+      <p className="mt-5 text-[10px] leading-5 text-slate-500">Tap the down arrow to return to Anime Zone without ending your call. Your microphone stays off until you choose to enable it.</p>
     </div>
   </div>;
 }
 
-function DMVoiceCall({ friendId, friendName, onLeave }: { friendId: string; friendName: string; onLeave: () => void }) {
+function DMVoiceCall({ friendId, friendName, minimized, onMinimize, onReturn, onLeave }: { friendId: string; friendName: string; minimized: boolean; onMinimize: () => void; onReturn: () => void; onLeave: () => void }) {
   const [token, setToken] = useState("");
   const [serverUrl, setServerUrl] = useState("");
   const [error, setError] = useState("");
@@ -720,8 +666,69 @@ function DMVoiceCall({ friendId, friendName, onLeave }: { friendId: string; frie
 
   return <LiveKitRoom serverUrl={serverUrl} token={token} connect={true} audio={false} video={false} className="contents" onError={(cause) => setError(cause.message)}>
     <RoomAudioRenderer />
-    <DMVoiceControls friendName={friendName} onLeave={onLeave} />
+    <DMVoiceControls friendName={friendName} minimized={minimized} onMinimize={onMinimize} onReturn={onReturn} onLeave={onLeave} />
   </LiveKitRoom>;
+}
+
+function WatchVoicePanel({ roomId, members, hostId, currentUserId, onModerate }: { roomId: string; members: WatchRoomMember[]; hostId: string; currentUserId: string; onModerate: (userId: string, action: "kick" | "ban") => void }) {
+  const [token, setToken] = useState("");
+  const [serverUrl, setServerUrl] = useState("");
+  const [connectionError, setConnectionError] = useState("");
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    async function connect() {
+      try {
+        const response = await fetch("/api/livekit/watch-voice-token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ roomId }) });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not join room voice chat.");
+        if (!result.token || !result.serverUrl) throw new Error("LiveKit returned an incomplete voice connection.");
+        if (!cancelled) { setToken(result.token); setServerUrl(result.serverUrl); }
+      } catch (error) { if (!cancelled) setConnectionError(error instanceof Error ? error.message : "Voice chat is unavailable."); }
+      finally { if (!cancelled) setLoading(false); }
+    }
+    void connect();
+    return () => { cancelled = true; };
+  }, [roomId]);
+  if (loading) return <div className="rounded-xl border border-[#414760] bg-[#22263a] px-3 py-2 text-[10px] text-[#aeb7d5]">🎙️ Connecting to room voice…</div>;
+  if (connectionError || !token || !serverUrl) return <div role="status" className="rounded-xl border border-rose-400/20 bg-rose-500/10 px-3 py-2 text-[10px] text-rose-200">Voice unavailable: {connectionError || "Could not connect."}</div>;
+  return <LiveKitRoom key={roomId} serverUrl={serverUrl} token={token} connect={true} audio={false} video={false} className="contents" onError={(error) => setConnectionError(error.message)}>
+    <RoomAudioRenderer />
+    <WatchVoiceControls members={members} hostId={hostId} currentUserId={currentUserId} onModerate={onModerate} />
+  </LiveKitRoom>;
+}
+
+function WatchVoiceControls({ members, hostId, currentUserId, onModerate }: { members: WatchRoomMember[]; hostId: string; currentUserId: string; onModerate: (userId: string, action: "kick" | "ban") => void }) {
+  const { localParticipant } = useLocalParticipant();
+  const participants = useParticipants();
+  const [micBusy, setMicBusy] = useState(false);
+  const [micError, setMicError] = useState("");
+  const micEnabled = localParticipant.isMicrophoneEnabled;
+  async function toggleMic() {
+    if (micBusy) return;
+    setMicBusy(true); setMicError("");
+    try { await localParticipant.setMicrophoneEnabled(!micEnabled); }
+    catch (error) { setMicError(error instanceof Error ? error.message : "Microphone permission was denied."); }
+    finally { setMicBusy(false); }
+  }
+  const participantById = new Map(participants.map((participant) => [participant.identity, participant]));
+  return <div className="space-y-2">
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" onClick={() => void toggleMic()} disabled={micBusy} className={`rounded-full border px-3 py-2 text-[10px] font-black transition ${micEnabled ? "border-emerald-300/40 bg-emerald-500/15 text-emerald-200" : "border-[#59617b] bg-[#22263a] text-white"}`} aria-label={micEnabled ? "Turn microphone off" : "Turn microphone on"}>{micEnabled ? "🎙️ Mic On" : "🔇 Mic Off"}</button>
+      <span className="text-[9px] text-[#8992ae]">Everyone joins muted. Turn your mic on when you're ready.</span>
+    </div>
+    <div className="flex flex-wrap items-center gap-1.5">{members.map((member) => {
+      const participant = participantById.get(member.user_id);
+      const isMicOn = !!participant?.isMicrophoneEnabled;
+      return <span key={member.user_id} title={`${member.display_name}: ${isMicOn ? "Mic On" : "Mic Off"}`} className="flex items-center gap-1 rounded-full border border-[#414760] bg-[#22263a] py-1 pl-1 pr-2 text-[9px] text-[#cbd2e8]">
+        {member.avatar_url ? <img src={member.avatar_url} alt="" className="h-5 w-5 rounded-full object-cover"/> : <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#51427f]">{member.display_name.charAt(0).toUpperCase()}</span>}
+        <span>{member.display_name}{member.user_id === hostId ? " · Host" : ""}</span>
+        <span className={`font-black ${isMicOn ? "text-emerald-300" : "text-slate-500"}`}>{isMicOn ? "🎙️ On" : "🔇 Off"}</span>
+        {hostId === currentUserId && member.user_id !== currentUserId && <span className="ml-1 flex gap-1"><button type="button" onClick={() => onModerate(member.user_id,"kick")} className="rounded bg-amber-400/10 px-1 py-0.5 font-black text-amber-200">K</button><button type="button" onClick={() => onModerate(member.user_id,"ban")} className="rounded bg-rose-400/10 px-1 py-0.5 font-black text-rose-200">B</button></span>}
+      </span>;
+    })}</div>
+    {micError && <p role="alert" className="text-[10px] text-rose-300">{micError}</p>}
+  </div>;
 }
 
 export default function Home() {
@@ -850,6 +857,8 @@ export default function Home() {
   const [chatSending, setChatSending] = useState(false);
   const [chatError, setChatError] = useState("");
   const [dmCallOpen, setDmCallOpen] = useState(false);
+  const [dmCallMinimized, setDmCallMinimized] = useState(false);
+  const [dmCallTarget, setDmCallTarget] = useState<{ id: string; name: string } | null>(null);
   const [dmCallError, setDmCallError] = useState("");
   const [incomingDmCall, setIncomingDmCall] = useState<{ from: string; displayName: string } | null>(null);
   const dmCallChannelRef = useRef<any>(null);
@@ -909,6 +918,8 @@ export default function Home() {
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [themeSaving, setThemeSaving] = useState(false);
   const [themeMessage, setThemeMessage] = useState("");
+  const [localClock, setLocalClock] = useState("");
+  useEffect(() => { const updateClock = () => setLocalClock(new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Johannesburg", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date())); updateClock(); const timer = window.setInterval(updateClock, 1000); return () => window.clearInterval(timer); }, []);
   const [isShadowMonarch, setIsShadowMonarch] = useState(false);
   const [myLeaderboardRanks, setMyLeaderboardRanks] = useState<{ az: number | null; exp: number | null; time: number | null }>({ az: null, exp: null, time: null });
   const [avatarZoomUrl, setAvatarZoomUrl] = useState<string | null>(null);
@@ -1383,41 +1394,48 @@ export default function Home() {
   }
 
   const selectedChatFriend = friends.find((friend) => friend.user_id === selectedChatFriendId) ?? null;
+  const callFriendId = dmCallOpen ? dmCallTarget?.id : selectedChatFriendId;
 
   useEffect(() => {
     const currentUserId = profile?.user_id;
-    if (screen !== "lobby" || tab !== "chat" || !currentUserId || !selectedChatFriendId) return;
-    const pair = [currentUserId, selectedChatFriendId].sort().join("-");
+    if (screen !== "lobby" || (!dmCallOpen && tab !== "chat") || !currentUserId || !callFriendId) return;
+    const pair = [currentUserId, callFriendId].sort().join("-");
     const channel = supabase.channel(`anime-dm-call-${pair}`, { config: { broadcast: { self: false } } });
     dmCallChannelRef.current = channel;
     channel
       .on("broadcast", { event: "invite" }, ({ payload }) => {
-        if (payload?.from === selectedChatFriendId) {
+        if (payload?.from === callFriendId) {
           setIncomingDmCall({ from: payload.from, displayName: String(payload.displayName || selectedChatFriend?.display_name || selectedChatFriend?.username || "Your friend") });
         }
       })
       .on("broadcast", { event: "ended" }, ({ payload }) => {
-        if (payload?.from === selectedChatFriendId) {
+        if (payload?.from === callFriendId) {
           setDmCallOpen(false);
+          setDmCallMinimized(false);
+          setDmCallTarget(null);
           setIncomingDmCall(null);
         }
       })
       .on("broadcast", { event: "declined" }, ({ payload }) => {
-        if (payload?.from === selectedChatFriendId) {
+        if (payload?.from === callFriendId) {
           setDmCallOpen(false);
-          setDmCallError(`${selectedChatFriend?.display_name || selectedChatFriend?.username || "Your friend"} declined the call.`);
+          setDmCallMinimized(false);
+          setDmCallTarget(null);
+          setDmCallError(`${dmCallTarget?.name || selectedChatFriend?.display_name || selectedChatFriend?.username || "Your friend"} declined the call.`);
         }
       })
       .subscribe();
     return () => {
       dmCallChannelRef.current = null;
-      setIncomingDmCall(null);
+      if (!dmCallOpen) setIncomingDmCall(null);
       void supabase.removeChannel(channel);
     };
-  }, [supabase, screen, tab, profile?.user_id, selectedChatFriendId, selectedChatFriend?.display_name, selectedChatFriend?.username]);
+  }, [supabase, screen, tab, profile?.user_id, selectedChatFriendId, callFriendId, selectedChatFriend?.display_name, selectedChatFriend?.username]);
 
   async function startDmVoiceCall() {
     if (!selectedChatFriend || dmCallOpen) return;
+    setDmCallMinimized(false);
+    setDmCallTarget({ id: selectedChatFriend.user_id, name: selectedChatFriend.display_name || selectedChatFriend.username });
     setDmCallError("");
     const channel = dmCallChannelRef.current;
     if (channel) {
@@ -1435,6 +1453,8 @@ export default function Home() {
       await dmCallChannelRef.current.send({ type: "broadcast", event: "ended", payload: { from: profile.user_id } });
     }
     setDmCallOpen(false);
+    setDmCallMinimized(false);
+    setDmCallTarget(null);
     setIncomingDmCall(null);
   }
 
@@ -3417,21 +3437,17 @@ if (insertedMessage?.id) {
     <main data-az-theme={theme} className="az-theme-root relative min-h-screen overflow-hidden pb-24 text-[#f4f5fb]">
       {screen === "lobby" && tab !== "lobby" && <NotificationPrompt />}
       {theme === "snow-blue" && <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-[25] overflow-hidden">{Array.from({ length: 54 }, (_, index) => <span key={index} className="az-snowflake" style={{ left: `${(index * 37) % 100}%`, fontSize: `${8 + (index % 5) * 3}px`, animationDuration: `${7 + (index % 9) * 1.35}s`, animationDelay: `${-((index * 1.7) % 18)}s`, opacity: 0.35 + (index % 5) * 0.12 }}>❄</span>)}</div>}
-      {theme === "rain" && <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-[25] overflow-hidden">{Array.from({ length: 72 }, (_, index) => <span key={index} className="az-raindrop" style={{ left: `${(index * 29) % 100}%`, animationDuration: `${0.65 + (index % 7) * 0.12}s`, animationDelay: `${-((index * 0.37) % 2.5)}s`, opacity: 0.25 + (index % 4) * 0.12 }} />)}</div>}
       <style>{`
         .az-theme-root { transition: background-color .2s ease, color .2s ease; background:#11131d; color:#f4f5fb; }
         @keyframes az-message-in { from { opacity:0; transform:translateY(5px) scale(.99); } to { opacity:1; transform:translateY(0) scale(1); } }
         @keyframes az-snow-fall { 0% { transform:translate3d(0,-8vh,0) rotate(0deg); opacity:0; } 10% { opacity:.85; } 90% { opacity:.75; } 100% { transform:translate3d(35px,108vh,0) rotate(360deg); opacity:0; } }
         .az-snowflake { position:fixed; top:-8vh; z-index:25; pointer-events:none; color:rgba(105,195,255,.98); text-shadow:0 0 9px rgba(56,189,248,.95),0 0 18px rgba(37,99,235,.65); animation:az-snow-fall linear infinite; user-select:none; }
-        @keyframes az-rain-fall { from { transform:translate3d(0,-12vh,0); } to { transform:translate3d(-18px,112vh,0); } }
-        .az-raindrop { position:fixed; top:-14vh; height:34px; width:1px; background:linear-gradient(to bottom,transparent,rgba(125,190,255,.8)); box-shadow:0 0 4px rgba(96,165,250,.35); animation:az-rain-fall linear infinite; }
-        @media (prefers-reduced-motion: reduce) { .az-snowflake,.az-raindrop { animation:none; display:none; } }
+        @media (prefers-reduced-motion: reduce) { .az-snowflake { animation:none; display:none; } }
         .az-theme-root[data-az-theme="dark"] { background:#11131d; color:#f4f5fb; }
         .az-theme-root[data-az-theme="light"] { background:#f4f6fb; color:#20243a; }
         .az-theme-root[data-az-theme="neon-blue"] { background:#061321; color:#e0f5ff; }
         .az-theme-root[data-az-theme="neon-purple"] { background:#160d25; color:#f4eaff; }
         .az-theme-root[data-az-theme="snow-blue"] { background:#eaf7ff; color:#15314a; }
-        .az-theme-root[data-az-theme="rain"] { background:#101a2a; color:#e7f1ff; }
         .az-theme-root[data-az-theme="light"] [class*="bg-[#"] { background-color:#fff !important; border-color:#d8e0ec !important; }
         .az-theme-root[data-az-theme="snow-blue"] [class*="bg-[#"] { background-color:#e5f4ff !important; border-color:#b7d9f2 !important; }
         .az-theme-root[data-az-theme="rain"] [class*="bg-[#"] { background-color:#17263a !important; border-color:#344a66 !important; }
@@ -3551,7 +3567,7 @@ if (insertedMessage?.id) {
             </>}
           </section>
         ) : tab === "chat" ? (
-          <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 flex min-h-0 flex-col overflow-hidden bg-[#10121b] md:static md:mx-auto md:mb-6 md:h-[calc(100dvh-90px)] md:max-w-none md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
+          <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 mx-auto flex min-h-0 w-full max-w-[1600px] flex-col overflow-hidden bg-[#0b101c] md:static md:mb-6 md:h-[calc(100dvh-90px)] md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
             {!selectedChatFriend && <header className="flex shrink-0 items-center justify-between gap-4 border-b border-[#303449] bg-[#171a27] px-4 py-4 sm:px-6 md:rounded-t-3xl">
               <div className="min-w-0"><h1 className="text-2xl font-black text-white sm:text-3xl">Anime Zone</h1><p className="text-sm text-[#a5abc2]">Friends & private messages</p></div>
               <div className="flex items-center gap-2">
@@ -3583,14 +3599,14 @@ if (insertedMessage?.id) {
                     <button type="button" onClick={() => { setSelectedChatFriendId(""); setChatMenuOpen(false); }} aria-label="Back to friends" className="rounded-xl bg-[#252a3d] px-3 py-2 text-sm font-bold text-white lg:hidden">←</button>
                     <button type="button" onClick={() => openFriendProfile(selectedChatFriend)} className="relative h-11 w-11 shrink-0 overflow-hidden rounded-full bg-[#252a3d] ring-1 ring-white/10">{selectedChatFriend.avatar_url ? <img src={selectedChatFriend.avatar_url} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center font-black text-[#b9a9ff]">{selectedChatFriend.display_name?.charAt(0)?.toUpperCase() || "?"}</span>}<span className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[#171a27] ${selectedChatFriend.last_seen_at && Date.now() - new Date(selectedChatFriend.last_seen_at).getTime() < 90_000 ? "bg-emerald-400" : "bg-slate-500"}`} /></button>
                     <button type="button" onClick={() => openFriendProfile(selectedChatFriend)} className="min-w-0 flex-1 text-left"><span className="block truncate font-black text-white">{selectedChatFriend.display_name || selectedChatFriend.username}</span><span className="block truncate text-xs text-[#929bb8]">@{selectedChatFriend.username} · {getActivityLabel(selectedChatFriend.last_seen_at)}</span></button>
-                    <button type="button" onClick={() => void startDmVoiceCall()} disabled={dmCallOpen} aria-label="Start voice call" title="Voice call" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-300/20 bg-emerald-500/10 text-lg text-emerald-200 transition hover:bg-emerald-500/20 disabled:opacity-50">☎</button>
+                    <button type="button" onClick={() => void startDmVoiceCall()} disabled={dmCallOpen} aria-label={dmCallOpen ? "Voice call active" : "Start voice call"} title={dmCallOpen ? "Voice call active" : "Voice call"} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-300/20 bg-emerald-500/10 text-xl text-emerald-200 transition hover:bg-emerald-500/20 disabled:opacity-50">📞</button>
                     <div className="relative"><button type="button" onClick={() => setChatMenuOpen((open) => !open)} aria-label="Conversation options" className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#414760] bg-[#252a3d] text-xl text-white">⋮</button>
                       {chatMenuOpen && <div className="absolute right-0 top-12 z-50 w-48 overflow-hidden rounded-xl border border-[#414760] bg-[#202437] p-1 shadow-2xl"><button type="button" onClick={() => openFriendProfile(selectedChatFriend)} className="w-full rounded-lg px-3 py-3 text-left text-sm font-semibold text-white hover:bg-[#343953]">View Profile</button><button type="button" onClick={() => void removeChatFriend()} disabled={friendActionLoading === selectedChatFriend.user_id} className="w-full rounded-lg px-3 py-3 text-left text-sm font-semibold text-rose-300 hover:bg-rose-500/10">{friendActionLoading === selectedChatFriend.user_id ? "Removing…" : "Remove Friend"}</button></div>}
                     </div>
                   </header>
                   {dmCallError && <p role="status" className="shrink-0 border-b border-amber-300/20 bg-amber-500/10 px-4 py-2 text-xs text-amber-100">{dmCallError}</p>}
-                  {incomingDmCall && !dmCallOpen && <div className="flex shrink-0 items-center gap-3 border-b border-emerald-300/20 bg-emerald-500/10 px-4 py-3"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500/20">☎</span><div className="min-w-0 flex-1"><p className="text-sm font-black text-white">Incoming voice call</p><p className="truncate text-xs text-emerald-100/70">{incomingDmCall.displayName} is calling you</p></div><button type="button" onClick={() => { setIncomingDmCall(null); setDmCallOpen(true); }} className="rounded-xl bg-emerald-500 px-3 py-2 text-xs font-black text-white">Accept</button><button type="button" onClick={() => { if (dmCallChannelRef.current && profile?.user_id) void dmCallChannelRef.current.send({ type: "broadcast", event: "declined", payload: { from: profile.user_id } }); setIncomingDmCall(null); }} className="rounded-xl bg-[#343953] px-3 py-2 text-xs font-bold text-white">Decline</button></div>}
-                  <div ref={chatScrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-[#10121b] p-4 text-white sm:p-6">
+                  {incomingDmCall && !dmCallOpen && <div className="flex shrink-0 items-center gap-3 border-b border-emerald-300/20 bg-emerald-500/10 px-4 py-3"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500/20">☎</span><div className="min-w-0 flex-1"><p className="text-sm font-black text-white">Incoming voice call</p><p className="truncate text-xs text-emerald-100/70">{incomingDmCall.displayName} is calling you</p></div><button type="button" onClick={() => { if (incomingDmCall) setDmCallTarget({ id: incomingDmCall.from, name: incomingDmCall.displayName }); setIncomingDmCall(null); setDmCallMinimized(false); setDmCallOpen(true); }} className="rounded-xl bg-emerald-500 px-3 py-2 text-xs font-black text-white">Accept</button><button type="button" onClick={() => { if (dmCallChannelRef.current && profile?.user_id) void dmCallChannelRef.current.send({ type: "broadcast", event: "declined", payload: { from: profile.user_id } }); setIncomingDmCall(null); }} className="rounded-xl bg-[#343953] px-3 py-2 text-xs font-bold text-white">Decline</button></div>}
+                  <div ref={chatScrollRef} className="az-dm-scroll min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-[#10121b] p-4 text-white sm:p-6">
                     {chatMessages.length === 0 && !chatLoading && <div className="mx-auto mb-8 max-w-sm text-center"><div className="mx-auto flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border border-violet-300/30 bg-[#252a3d] text-2xl font-black text-[#b9a9ff]">{selectedChatFriend.avatar_url ? <img src={selectedChatFriend.avatar_url} alt="" className="h-full w-full object-cover" /> : (selectedChatFriend.display_name || selectedChatFriend.username).charAt(0).toUpperCase()}</div><p className="mt-3 font-black text-white">{selectedChatFriend.display_name || selectedChatFriend.username}</p><p className="mt-1 text-xs text-[#858da8]">This is the beginning of your conversation with @{selectedChatFriend.username}.</p></div>}
                     {chatLoading && chatMessages.length === 0 ? <p className="text-center text-sm text-[#858da8]">Loading messages…</p> : chatMessages.map((message) => {
                       const mine = message.sender_id !== selectedChatFriend.user_id;
@@ -3609,15 +3625,22 @@ if (insertedMessage?.id) {
           </section>
         ) : tab === "global" ? (
           <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 flex min-h-0 flex-col bg-[#10121b] md:static md:mx-auto md:mb-6 md:h-[calc(100dvh-90px)] md:max-w-none md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
-            <header className="flex shrink-0 items-center gap-3 border-b border-[#303449] bg-[#171a27] px-4 py-3 sm:px-6 sm:py-4 md:rounded-t-3xl">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#f1eaff] text-xl">🌐</div>
-              <button type="button" onClick={() => { setDisplayName(profile?.display_name || username); setBio(profile?.bio || ""); setProfileError(""); setProfileMenuOpen(true); setEditingProfile(false); }} aria-label="Open your profile" className="relative h-10 w-10 shrink-0 overflow-visible rounded-full border-2 border-[#7771a8] bg-[#272a3a]"><span className="block h-full w-full overflow-hidden rounded-full">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />}</span>{isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-1 -top-2 flex h-4 w-4 items-center justify-center rounded-full border border-amber-200 bg-[#392b08] text-[9px] text-amber-200 shadow-[0_0_12px_3px_rgba(251,191,36,.55)]">♛</span>}</button>
-              <div className="min-w-0"><h1 className="font-black text-white">Global Chat</h1><p className="text-xs text-[#a2a8c0]">Anime Zone community · Saved messages</p></div>
-              <button type="button" onClick={() => setThemeMenuOpen((open) => !open)} className="ml-auto rounded-full border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm text-white" aria-label="Choose theme">🎨</button>
-              <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-300">● LIVE</span>{unreadMentionCount > 0 && <button type="button" onClick={() => void markMentionNotificationsRead()} className="rounded-full bg-rose-500 px-2.5 py-1 text-[11px] font-black text-white">🔔 {unreadMentionCount}</button>}
-              <button type="button" onClick={() => void loadGlobalMessages()} aria-label="Refresh chat" className="rounded-full px-3 py-2 text-sm font-bold text-[#8055d6] hover:bg-[#f7f3ff]">↻</button><button type="button" onClick={() => void logOut()} disabled={loading} className="rounded-xl border border-[#41445b] bg-[#202333] px-3 py-2 text-[10px] font-bold text-[#d8daea] disabled:opacity-50">{loading ? "…" : "Log out"}</button>
+            <header className="flex shrink-0 items-center gap-2.5 border-b border-[#29354b] bg-[#111a2a] px-3 py-3 sm:gap-3 sm:px-5 md:rounded-t-3xl">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-300/20 bg-sky-400/10 text-xl text-sky-200">🌐</div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[9px] font-black tracking-[.28em] text-sky-300/70">ANIME ZONE</p>
+                <h1 className="truncate text-base font-black tracking-wide text-white sm:text-lg">GLOBAL</h1>
+                <p className="truncate text-[10px] text-[#9baac3]">Community chat · {onlineNow > 0 ? `${onlineNow} online` : "Live conversation"}</p>
+              </div>
+              <span className="hidden shrink-0 items-center gap-1.5 rounded-full border border-emerald-400/20 bg-emerald-500/10 px-2.5 py-1.5 text-[9px] font-black tracking-wider text-emerald-300 sm:inline-flex"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />LIVE</span>
+              <button type="button" onClick={() => { setDisplayName(profile?.display_name || username); setBio(profile?.bio || ""); setProfileError(""); setProfileMenuOpen(true); setEditingProfile(false); }} aria-label="Open your profile" className="relative h-9 w-9 shrink-0 overflow-visible rounded-full border-2 border-[#647a9c] bg-[#202b40]"><span className="block h-full w-full overflow-hidden rounded-full">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />}</span>{isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-1 -top-2 flex h-4 w-4 items-center justify-center rounded-full border border-amber-200 bg-[#392b08] text-[9px] text-amber-200 shadow-[0_0_12px_3px_rgba(251,191,36,.55)]">♛</span>}</button>
+              <span className="inline-flex shrink-0 rounded-lg border border-[#34445e] bg-[#1b2940] px-1.5 py-2 font-mono text-[9px] font-bold tabular-nums text-sky-100 sm:px-2 sm:text-[10px]" aria-label="South Africa local time">{localClock || "--:--:--"}</span>
+              <button type="button" onClick={() => setThemeMenuOpen((open) => !open)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#34445e] bg-[#1b2940] text-sm text-white" aria-label="Choose theme">🎨</button>
+              {unreadMentionCount > 0 && <button type="button" onClick={() => void markMentionNotificationsRead()} aria-label={`${unreadMentionCount} unread mentions`} className="rounded-xl bg-rose-500 px-2.5 py-2 text-[10px] font-black text-white">🔔 {unreadMentionCount}</button>}
+              <button type="button" onClick={() => void loadGlobalMessages()} aria-label="Refresh chat" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#34445e] bg-[#1b2940] text-sm font-bold text-sky-200">↻</button>
+              <button type="button" onClick={() => void logOut()} disabled={loading} className="hidden rounded-xl border border-[#34445e] bg-[#1b2940] px-3 py-2 text-[10px] font-bold text-[#d8daea] disabled:opacity-50 sm:block">{loading ? "…" : "Log out"}</button>
             </header>
-            <div ref={globalScrollRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain bg-[#10121b] px-3 py-5 sm:px-6 md:px-8">
+            <div ref={globalScrollRef} style={{ backgroundImage: "linear-gradient(rgba(5,10,20,.84), rgba(5,10,20,.90)), url('/solo-leveling-global.webp')", backgroundSize: "cover", backgroundPosition: "center top", backgroundAttachment: "fixed" }} className="az-global-scroll min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain bg-[#0b1220] px-3 py-5 sm:px-6 md:px-8">
               <div className="mx-auto mb-5 max-w-md text-center"><p className="text-xs font-bold uppercase tracking-[.16em] text-[#9a8ab5]">Welcome to the conversation</p><p className="mt-1 text-xs text-[#aaa3b3]">Be respectful. Keep it anime-friendly.</p></div>
               {globalMentionNotice && <button type="button" onClick={() => void markMentionNotificationsRead()} className="sticky top-0 z-10 mx-auto block rounded-full border border-violet-400/30 bg-violet-500/20 px-4 py-2 text-xs font-bold text-violet-100 shadow-lg">🔔 {globalMentionNotice} · Tap to dismiss</button>}
               {globalLoading && globalMessages.length === 0 ? <p className="py-12 text-center text-sm text-[#85809d]">Loading messages…</p> : globalMessages.length === 0 ? <div className="py-16 text-center"><p className="text-4xl">💬</p><p className="mt-3 font-bold text-white">It's quiet in here</p><p className="mt-1 text-sm text-[#9993a5]">Start the first conversation.</p></div> : globalMessages.map((message) => {
@@ -3626,7 +3649,7 @@ if (insertedMessage?.id) {
                   <div className={`flex shrink-0 flex-col gap-1 ${mine ? "order-2" : ""}`}><button type="button" onClick={() => void openMemberProfile(message.user_id, message.username)} aria-label={`View ${message.username}'s profile`} className="h-9 w-9 overflow-hidden rounded-full border border-[#414760] bg-[#252a3d]">{message.avatar_url ? <img src={message.avatar_url} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center text-sm text-white">{(message.display_name || message.username).charAt(0).toUpperCase()}</span>}</button>{message.avatar_url && <button type="button" onClick={() => setAvatarZoomUrl(message.avatar_url || null)} aria-label="Zoom profile picture" className="text-[9px] font-bold text-[#aeb7d5]">Zoom</button>}</div>
                   <div className={`w-fit max-w-[88%] sm:max-w-[72%] ${mine ? "items-end" : "items-start"}`}>
                     <button type="button" onClick={() => void openMemberProfile(message.user_id, message.username)} className={`mb-1 px-2 text-sm font-bold ${mine ? "block text-right text-[#b6a7ff]" : "text-[#aeb7d5]"}`}>{mine ? "You" : message.display_name || <AdminName value={message.username} />} <span className="text-xs font-medium text-[#737c9a]">@<AdminName value={message.username} /></span></button>
-                    <div className={`rounded-2xl px-4 py-3 shadow-sm ${mine ? "rounded-br-md bg-[#6554b8] text-white" : "rounded-bl-md border border-[#34394f] bg-[#202437] text-white"}`}>
+                    <div className={`rounded-2xl px-4 py-3 shadow-[0_5px_18px_rgba(0,0,0,.16)] ${mine ? "rounded-br-md bg-[#4d61a8] text-white" : "rounded-bl-md border border-[#293951] bg-[#172338] text-white"}`}>
                       {message.reply_to && <div className="mb-2 rounded-lg border-l-2 border-violet-300/70 bg-black/15 px-3 py-2 text-xs text-white/75"><span className="font-bold">Replying to @{message.reply_username || "member"}</span><p className="mt-1 line-clamp-2">{message.reply_preview || "Original message unavailable"}</p></div>}
                       {getStickerUrl(message.content) ? <img src={getStickerUrl(message.content) || ""} alt="Sticker" className="max-h-52 max-w-full rounded-xl object-contain" /> : <p className="whitespace-pre-wrap break-words text-base leading-7">{message.content.split(/(@[a-zA-Z0-9_]+)/g).map((part, index) => part.startsWith("@") ? <span key={index} className="font-black text-[#d7c8ff]">{part}</span> : part)}</p>}
                     </div>
@@ -3636,57 +3659,58 @@ if (insertedMessage?.id) {
               })}
             </div>
             {globalError && <p role="alert" className="shrink-0 bg-red-50 px-4 py-2 text-xs text-red-600">{globalError}</p>}
-            <div className="relative shrink-0 border-t border-[#303449] bg-[#171a27] px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-5 md:rounded-b-3xl">
+            <div className="relative shrink-0 border-t border-[#29354b] bg-[#111a2a] px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-5 md:rounded-b-3xl">
               {globalReplyTo && <div className="mb-2 flex items-center gap-3 rounded-xl border-l-2 border-violet-400 bg-[#22263a] px-3 py-2"><div className="min-w-0 flex-1"><p className="text-[11px] font-black text-violet-200">Replying to @{globalReplyTo.username}</p><p className="truncate text-xs text-[#aeb7d5]">{globalReplyTo.content}</p></div><button type="button" onClick={() => setGlobalReplyTo(null)} className="rounded-lg px-2 py-1 text-sm text-[#c9cde0]" aria-label="Cancel reply">✕</button></div>}
               {mentionSuggestions.length > 0 && <div className="mb-2 max-h-48 overflow-y-auto rounded-xl border border-[#414760] bg-[#22263a] p-2 shadow-xl">{mentionSuggestions.map((person) => <button type="button" key={person.user_id} onClick={() => chooseGlobalMention(person)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-white hover:bg-[#343953]"><span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#51427f]">{person.username.charAt(0).toUpperCase()}</span><span className="font-bold">@{person.username}</span><span className="ml-auto text-xs text-[#9ba2bc]">{person.display_name}</span></button>)}</div>}
               {mentionSearchLoading && <p className="mb-1 px-2 text-[10px] text-[#9ba2bc]">Finding members…</p>}
-              <form onSubmit={sendGlobalMessage} className="flex items-end gap-2"><button type="button" title="Open sticker picker" onClick={() => setStickerPickerTarget((target) => target === "global" ? null : "global")} className="h-12 shrink-0 rounded-2xl border border-[#414760] bg-[#22263a] px-3 text-xl text-white">☻</button><textarea value={globalDraft} onChange={(event) => setGlobalDraft(event.target.value)} maxLength={1000} rows={1} placeholder="Message everyone… use @ to mention" className="max-h-24 min-h-11 min-w-0 flex-1 resize-none rounded-2xl border border-[#414760] bg-[#22263a] px-4 py-3 text-base text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="submit" disabled={!globalDraft.trim() || globalSending} className="flex h-12 shrink-0 items-center justify-center rounded-2xl bg-[#8055d6] px-5 text-sm font-bold text-white transition hover:bg-[#7045c5] disabled:opacity-50">{globalSending ? "…" : "Send"}</button></form>
+              <form onSubmit={sendGlobalMessage} className="mx-auto flex w-full max-w-6xl items-end gap-2"><button type="button" title="Open sticker picker" onClick={() => setStickerPickerTarget((target) => target === "global" ? null : "global")} className="h-12 shrink-0 rounded-2xl border border-[#414760] bg-[#22263a] px-3 text-xl text-white">☻</button><textarea value={globalDraft} onChange={(event) => setGlobalDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (globalDraft.trim() && !globalSending) event.currentTarget.form?.requestSubmit(); } }} maxLength={1000} rows={1} placeholder="Message everyone… use @ to mention" className="max-h-24 min-h-11 min-w-0 flex-1 resize-none rounded-2xl border border-[#414760] bg-[#22263a] px-4 py-3 text-base text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="submit" disabled={!globalDraft.trim() || globalSending} className="flex h-12 shrink-0 items-center justify-center rounded-2xl bg-[#8055d6] px-5 text-sm font-bold text-white transition hover:bg-[#7045c5] disabled:opacity-50">{globalSending ? "…" : "Send"}</button></form>
             </div>
           </section>
         ) : tab === "watch" ? (
-          <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 flex min-h-0 flex-col overflow-hidden bg-[#10121b] md:static md:mx-auto md:mb-6 md:h-[calc(100dvh-90px)] md:max-w-none md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
-            <div className="shrink-0"><LiveKitBroadcastPanel isAdmin={isAdmin} /></div>
+          <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 mx-auto flex min-h-0 w-full max-w-[1600px] flex-col overflow-hidden bg-[#0b101c] md:static md:mb-6 md:h-[calc(100dvh-90px)] md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
             {activeWatchRoom ? (
               <>
-                <header className="flex shrink-0 items-center gap-3 border-b border-[#303449] bg-[#171a27] px-3 py-3 sm:px-5">
+                <header className="mx-auto flex w-full max-w-[1500px] shrink-0 items-center gap-3 border-b border-[#303449] bg-[#111827] px-3 py-3 sm:px-5">
                   <button type="button" onClick={() => void leaveWatchRoom()} disabled={watchRoomBusy} aria-label="Return to Watch" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#414760] bg-[#22263a] text-xl text-white hover:bg-[#30364c]">←</button>
                   <div className="min-w-0 flex-1"><h1 className="truncate text-sm font-black text-white sm:text-base">{activeWatchRoom.name}</h1><p className="truncate text-[10px] text-[#a2a8c0]">ROOM {activeWatchRoom.room_code} · {watchRoomMembers.length} inside</p></div>
                   <button type="button" onClick={() => { void navigator.clipboard?.writeText(`${window.location.origin}${window.location.pathname}?watchRoom=${activeWatchRoom.id}`); setWatchRoomNotice("Invite link copied."); }} className="rounded-xl border border-[#414760] bg-[#22263a] px-3 py-2 text-xs font-bold text-[#c8bcff]">Copy invite</button>
                 </header>
                 {watchRoomError && <p role="alert" className="shrink-0 border-b border-rose-400/20 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">{watchRoomError}</p>}
                 {watchRoomNotice && <p className="shrink-0 border-b border-emerald-400/20 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-200">{watchRoomNotice}</p>}
-                <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(210px,42dvh)_minmax(230px,1fr)] overflow-hidden lg:grid-cols-2 lg:grid-rows-1">
+                <div className="mx-auto grid min-h-0 w-full max-w-[1500px] flex-1 grid-cols-1 grid-rows-2 overflow-hidden lg:grid-cols-2 lg:grid-rows-1">
                   <section className="flex min-h-0 min-w-0 flex-col border-b border-[#303449] bg-black lg:border-b-0 lg:border-r">
                     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#303449] bg-[#171a27] px-3 py-2"><h2 className="text-xs font-black text-white">📺 STREAM</h2><span className="text-[10px] font-bold text-emerald-300">ROOM LIVE</span></div>
                     <div className="relative min-h-0 flex-1 bg-black">
                       <WatchRoomPlayer client={supabase} room={activeWatchRoom} getEmbed={getWatchEmbed} />
                     </div>
-                    <div className="shrink-0 border-t border-[#303449] bg-[#171a27] p-3">
-                      <label htmlFor="watch-room-video" className="mb-1.5 block text-[10px] font-black uppercase tracking-wider text-[#aeb7d5]">Stream URL</label>
-                      <div className="flex min-w-0 flex-col gap-2 sm:flex-row"><input id="watch-room-video" value={watchRoomVideoDraft} onChange={(event) => setWatchRoomVideoDraft(event.target.value)} placeholder="Paste YouTube, TikTok, Instagram, Vimeo or MP4 link" className="min-w-0 flex-1 rounded-xl border border-[#414760] bg-[#22263a] px-3 py-2.5 text-xs text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="button" onClick={() => void saveWatchRoomVideo()} disabled={watchRoomVideoSaving} className="rounded-xl bg-[#8055d6] px-4 py-2.5 text-xs font-black text-white disabled:opacity-50">{watchRoomVideoSaving ? "Loading…" : "Load stream"}</button></div>
-                      {watchRoomVideoError && <p role="alert" className="mt-2 text-[10px] text-rose-300">{watchRoomVideoError}</p>}
-                      <p className="mt-2 text-[9px] leading-4 text-[#737c9a]">Some social platforms restrict embedding or playback outside their apps. Supported links depend on each provider's embed permissions.</p>
+                    <div className="shrink-0 border-t border-[#303449] bg-[#111827] p-3 sm:p-4">
+                      {activeWatchRoom.created_by === profile?.user_id ? <>
+                        <label htmlFor="watch-room-video" className="mb-1.5 block text-[10px] font-black uppercase tracking-wider text-[#aeb7d5]">Host · Stream URL</label>
+                        <div className="flex min-w-0 flex-col gap-2 sm:flex-row"><input id="watch-room-video" value={watchRoomVideoDraft} onChange={(event) => setWatchRoomVideoDraft(event.target.value)} placeholder="Paste a YouTube or supported video link" className="min-w-0 flex-1 rounded-xl border border-[#414760] bg-[#22263a] px-3 py-2.5 text-xs text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="button" onClick={() => void saveWatchRoomVideo()} disabled={watchRoomVideoSaving} className="rounded-xl bg-[#8055d6] px-4 py-2.5 text-xs font-black text-white disabled:opacity-50">{watchRoomVideoSaving ? "Loading…" : "Load stream"}</button></div>
+                        {watchRoomVideoError && <p role="alert" className="mt-2 text-[10px] text-rose-300">{watchRoomVideoError}</p>}
+                        <p className="mt-2 text-[9px] leading-4 text-[#737c9a]">Paste a YouTube link or supported direct video URL. Some platforms block playback outside their apps.</p>
+                      </> : <div className="flex items-center gap-2 text-[10px] text-[#929ab8]"><span className="text-base">🔒</span><span>The room host controls the stream link.</span></div>}
                     </div>
                   </section>
                   <section className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-[#10121b]">
                     <header className="flex shrink-0 items-center justify-between border-b border-[#303449] bg-[#171a27] px-3 py-2.5"><div><h2 className="text-sm font-black text-white">💬 Room Chat</h2><p className="text-[10px] text-[#929ab8]">{watchRoomMembers.length} watching together</p></div><button type="button" onClick={() => void loadWatchRoomMessages(activeWatchRoom.id)} className="rounded-lg px-3 py-2 text-xs font-bold text-[#b9a8ff]">↻</button></header>
-                    <div ref={watchRoomScrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-3 sm:px-5">
+                    <div ref={watchRoomScrollRef} className="az-watch-scroll min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-3 sm:px-5">
                       {watchRoomMessagesLoading && watchRoomMessages.length === 0 ? <p className="py-10 text-center text-xs text-[#929ab8]">Loading room chat…</p> : watchRoomMessages.length === 0 ? <p className="py-10 text-center text-xs text-[#929ab8]">Say hi — you're the first in chat.</p> : watchRoomMessages.map((message) => <div key={message.id} className="flex items-start gap-2.5"><div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#30364c] text-xs font-black text-white">{message.avatar_url ? <img src={message.avatar_url} alt="" className="h-full w-full object-cover"/> : message.display_name.charAt(0).toUpperCase()}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-baseline gap-x-2"><span className="text-xs font-bold text-[#c7baff]">{message.display_name}</span><time className="text-[9px] text-[#737c9a]">{new Date(message.created_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</time>{activeWatchRoom.created_by === profile?.user_id && message.user_id !== profile?.user_id && <span className="ml-auto flex gap-2"><button type="button" onClick={() => void moderateWatchRoomMember(message.user_id,"kick")} className="text-[9px] font-bold text-amber-300">Kick</button><button type="button" onClick={() => void moderateWatchRoomMember(message.user_id,"ban")} className="text-[9px] font-bold text-rose-300">Ban</button></span>}</div>{getStickerUrl(message.content) ? <img src={getStickerUrl(message.content) || ""} alt="Sticker" className="mt-1 max-h-40 max-w-full rounded-xl object-contain"/> : <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-white">{message.content}</p>}</div></div>)}
                     </div>
-                    <div className="shrink-0 border-t border-[#303449] bg-[#171a27] px-3 py-2"><div className="mb-2 flex flex-wrap items-center gap-1.5">{watchRoomMembers.map((member) => <span key={member.user_id} title={member.display_name} className="flex items-center gap-1 rounded-full border border-[#414760] bg-[#22263a] py-1 pl-1 pr-2 text-[9px] text-[#cbd2e8]">{member.avatar_url ? <img src={member.avatar_url} alt="" className="h-5 w-5 rounded-full object-cover"/> : <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#51427f]">{member.display_name.charAt(0).toUpperCase()}</span>}{member.display_name}{member.user_id === activeWatchRoom.created_by ? " · Host" : ""}{activeWatchRoom.created_by === profile?.user_id && member.user_id !== profile?.user_id && <span className="ml-1 flex gap-1"><button type="button" onClick={(event) => { event.stopPropagation(); void moderateWatchRoomMember(member.user_id,"kick"); }} className="rounded bg-amber-400/10 px-1 py-0.5 font-black text-amber-200">K</button><button type="button" onClick={(event) => { event.stopPropagation(); void moderateWatchRoomMember(member.user_id,"ban"); }} className="rounded bg-rose-400/10 px-1 py-0.5 font-black text-rose-200">B</button></span>}</span>)}</div>
-                      <form onSubmit={sendWatchRoomMessage} className="flex items-end gap-2"><button type="button" title="Open sticker picker" onClick={() => setStickerPickerTarget((target) => target === "watch" ? null : "watch")} className="h-11 shrink-0 rounded-xl border border-[#414760] bg-[#22263a] px-3 text-xl text-white">☻</button><textarea value={watchRoomDraft} onChange={(event) => setWatchRoomDraft(event.target.value)} maxLength={1000} rows={1} placeholder="Message this room…" className="max-h-24 min-h-11 min-w-0 flex-1 resize-none rounded-xl border border-[#414760] bg-[#22263a] px-3 py-2.5 text-sm text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="submit" disabled={!watchRoomDraft.trim() || watchRoomSending} className="h-11 shrink-0 rounded-xl bg-[#8055d6] px-4 text-xs font-black text-white disabled:opacity-50">{watchRoomSending ? "…" : "Send"}</button></form>
+                    <div className="shrink-0 border-t border-[#303449] bg-[#171a27] px-3 py-2"><div className="mb-2"><WatchVoicePanel roomId={activeWatchRoom.id} members={watchRoomMembers} hostId={activeWatchRoom.created_by} currentUserId={profile?.user_id || ""} onModerate={(userId, action) => void moderateWatchRoomMember(userId, action)} /></div>
+                      <form onSubmit={sendWatchRoomMessage} className="flex items-end gap-2"><button type="button" title="Open sticker picker" onClick={() => setStickerPickerTarget((target) => target === "watch" ? null : "watch")} className="h-11 shrink-0 rounded-xl border border-[#414760] bg-[#22263a] px-3 text-xl text-white">☻</button><textarea value={watchRoomDraft} onChange={(event) => setWatchRoomDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (watchRoomDraft.trim() && !watchRoomSending) event.currentTarget.form?.requestSubmit(); } }} maxLength={1000} rows={1} placeholder="Message this room…" className="max-h-24 min-h-11 min-w-0 flex-1 resize-none rounded-xl border border-[#414760] bg-[#22263a] px-3 py-2.5 text-sm text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="submit" disabled={!watchRoomDraft.trim() || watchRoomSending} className="h-11 shrink-0 rounded-xl bg-[#8055d6] px-4 text-xs font-black text-white disabled:opacity-50">{watchRoomSending ? "…" : "Send"}</button></form>
                     </div>
                   </section>
                 </div>
               </>
             ) : (
               <>
-                <header className="flex shrink-0 items-center gap-3 border-b border-[#303449] bg-[#171a27] px-4 py-3 sm:px-6 sm:py-4"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#29243d] text-xl">📺</div><div className="min-w-0 flex-1"><h1 className="font-black text-white">Live Streaming &amp; Watch Streams</h1><p className="text-[10px] text-[#a2a8c0] sm:text-xs">Create a room, invite friends, and watch together.</p></div><button type="button" onClick={() => setThemeMenuOpen((open) => !open)} aria-label="Choose theme" className="rounded-xl border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm text-white">🎨</button><button type="button" onClick={() => void loadWatchRooms()} aria-label="Refresh rooms" className="rounded-xl px-3 py-2 text-sm font-bold text-[#b9a8ff]">↻</button><button type="button" onClick={() => setWatchRoomModalOpen(true)} aria-label="Create watch room" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-violet-300/30 bg-violet-500/20 text-2xl text-white shadow-lg shadow-violet-950/30">📺</button></header>
+                <header className="flex shrink-0 items-center gap-3 border-b border-[#303449] bg-[#171a27] px-4 py-3 sm:px-6 sm:py-4"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#29243d] text-xl">📺</div><div className="min-w-0 flex-1"><h1 className="font-black tracking-wide text-white">LIVE STREAMING <span className="text-[#a78bfa]">/</span> WATCH STREAMS</h1><p className="text-[10px] text-[#a2a8c0] sm:text-xs">Create your room code or join a friend with their code or invite link.</p></div><button type="button" onClick={() => setThemeMenuOpen((open) => !open)} aria-label="Choose theme" className="rounded-xl border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm text-white">🎨</button><button type="button" onClick={() => void loadWatchRooms()} aria-label="Refresh rooms" className="rounded-xl px-3 py-2 text-sm font-bold text-[#b9a8ff]">↻</button><button type="button" onClick={() => setWatchRoomModalOpen(true)} aria-label="Create watch room" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-violet-300/30 bg-violet-500/20 text-2xl text-white shadow-lg shadow-violet-950/30">📺</button></header>
                 {watchRoomError && <p role="alert" className="shrink-0 border-b border-rose-400/20 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">{watchRoomError}</p>}
                 {watchRoomNotice && <p className="shrink-0 border-b border-emerald-400/20 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-200">{watchRoomNotice}</p>}
                 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5">
-                  <div className="mx-auto mb-4 w-full max-w-5xl rounded-2xl border border-[#34384d] bg-[#171a27] p-3 sm:p-4"><p className="mb-2 text-[10px] font-black uppercase tracking-[.2em] text-[#929ab8]">Join with a room code or invite link</p><form onSubmit={(event) => { event.preventDefault(); void enterWatchRoom(watchRoomJoinDraft); }} className="flex min-w-0 flex-col gap-2 sm:flex-row"><input value={watchRoomJoinDraft} onChange={(event) => setWatchRoomJoinDraft(event.target.value)} placeholder="Enter room code or paste invite link" className="min-w-0 flex-1 rounded-xl border border-[#414760] bg-[#22263a] px-3 py-3 text-sm text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="submit" disabled={!watchRoomJoinDraft.trim() || watchRoomBusy} className="rounded-xl bg-[#8055d6] px-5 py-3 text-xs font-black text-white disabled:opacity-50">{watchRoomBusy ? "Entering…" : "ENTER ROOM"}</button></form></div>
-                  <div className="mx-auto w-full max-w-5xl"><div className="mb-3 flex items-center justify-between"><div><h2 className="text-sm font-black text-white sm:text-base">Live rooms</h2><p className="text-[10px] text-[#929ab8]">{watchRooms.length} currently listed</p></div><button type="button" onClick={() => setWatchRoomModalOpen(true)} className="rounded-xl border border-violet-300/25 bg-violet-500/15 px-3 py-2 text-xs font-black text-violet-100">＋ Create room</button></div>
+                  <div className="mx-auto mb-4 w-full max-w-6xl rounded-2xl border border-[#34384d] bg-[#171a27] p-3 sm:p-4"><p className="mb-2 text-[10px] font-black uppercase tracking-[.2em] text-[#929ab8]">Join with a room code or invite link</p><form onSubmit={(event) => { event.preventDefault(); void enterWatchRoom(watchRoomJoinDraft); }} className="flex min-w-0 flex-col gap-2 sm:flex-row"><input value={watchRoomJoinDraft} onChange={(event) => setWatchRoomJoinDraft(event.target.value)} placeholder="Enter room code or paste invite link" className="min-w-0 flex-1 rounded-xl border border-[#414760] bg-[#22263a] px-3 py-3 text-sm text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="submit" disabled={!watchRoomJoinDraft.trim() || watchRoomBusy} className="rounded-xl bg-[#8055d6] px-5 py-3 text-xs font-black text-white disabled:opacity-50">{watchRoomBusy ? "Entering…" : "ENTER ROOM"}</button></form></div>
+                  <div className="mx-auto w-full max-w-6xl"><div className="mb-3 flex items-center justify-between"><div><h2 className="text-sm font-black text-white sm:text-base">Live rooms</h2><p className="text-[10px] text-[#929ab8]">{watchRooms.length} currently listed</p></div><button type="button" onClick={() => setWatchRoomModalOpen(true)} className="rounded-xl border border-violet-300/25 bg-violet-500/15 px-3 py-2 text-xs font-black text-violet-100">＋ Create room</button></div>
                     {watchRoomsLoading && watchRooms.length === 0 ? <p className="py-16 text-center text-sm text-[#929ab8]">Loading live rooms…</p> : watchRooms.length === 0 ? <div className="rounded-3xl border border-dashed border-[#414760] bg-[#171a27]/70 px-5 py-14 text-center"><span className="text-5xl">📺</span><h3 className="mt-4 text-lg font-black text-white">No live rooms yet</h3><p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-[#929ab8]">Invite your friends and start a watch party. Your room will appear here while someone is inside.</p><button type="button" onClick={() => setWatchRoomModalOpen(true)} className="mt-5 rounded-xl bg-[#8055d6] px-5 py-3 text-xs font-black text-white">CREATE THE FIRST ROOM</button></div> : <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">{watchRooms.map((room) => <button key={room.id} type="button" onClick={() => void enterWatchRoom(room.id)} disabled={watchRoomBusy} className="group rounded-2xl border border-[#34384d] bg-[#171a27] p-4 text-left transition hover:border-violet-300/50 hover:bg-[#202438] disabled:opacity-60"><div className="flex items-start gap-3"><div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-violet-500/15 text-2xl">📺</div><div className="min-w-0 flex-1"><h3 className="truncate font-black text-white">{room.name}</h3><p className="mt-1 truncate text-[10px] text-[#929ab8]">Hosted by {room.creator_display_name}</p></div><span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-[10px] font-black text-emerald-300">● LIVE</span></div><div className="mt-4 flex items-center justify-between border-t border-[#34384d] pt-3"><span className="text-xs text-[#aeb7d5]">👥 {room.member_count} {room.member_count === 1 ? "person" : "people"}</span><span className="text-xs font-black text-violet-200 group-hover:translate-x-0.5">JOIN ROOM →</span></div></button>)}</div>}
                   </div>
                 </div>
@@ -3698,7 +3722,7 @@ if (insertedMessage?.id) {
       </div>
 
       {stickerPickerTarget && <StickerPicker onClose={() => setStickerPickerTarget(null)} onSelect={(url) => void sendAnimeZoneSticker(url, stickerPickerTarget)} />}
-      {dmCallOpen && selectedChatFriend && <DMVoiceCall friendId={selectedChatFriend.user_id} friendName={selectedChatFriend.display_name || selectedChatFriend.username} onLeave={() => void endDmVoiceCall()} />}
+      {dmCallOpen && dmCallTarget && <DMVoiceCall friendId={dmCallTarget.id} friendName={dmCallTarget.name} minimized={dmCallMinimized} onMinimize={() => setDmCallMinimized(true)} onReturn={() => setDmCallMinimized(false)} onLeave={() => void endDmVoiceCall()} />}
 
       {watchRoomModalOpen && <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/75 px-4 py-6 backdrop-blur-sm" onClick={() => setWatchRoomModalOpen(false)}>
         <section role="dialog" aria-modal="true" aria-labelledby="create-watch-room-title" className="w-full max-w-md rounded-3xl border border-violet-300/20 bg-[#171a27] p-5 text-white shadow-2xl sm:p-6" onClick={(event) => event.stopPropagation()}>
