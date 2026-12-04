@@ -1,0 +1,9 @@
+[35mapp/page.tsx[m[36m:[m[32m970[m[36m:[m        const response = await fetch("/[1;31mapi/notifications/preferences[m");
+[35mapp/page.tsx[m[36m:[m[32m993[m[36m:[m        const response = await fetch("/[1;31mapi/notifications/preferences[m", {
+[35msrc/components/NotificationPrompt.tsx[m[36m:[m[32m26[m[36m:[m        const response = await fetch("/[1;31mapi/notifications/preferences[m");
+[35msrc/components/NotificationPrompt.tsx[m[36m:[m[32m78[m[36m:[m      await fetch("/[1;31mapi/notifications/preferences[m", {
+[35msrc/lib/notifications.ts[m[36m:[m[32m97[m[36m:[m    "/[1;31mapi/notifications/subscribe[m",
+[35msrc/lib/notifications.ts[m[36m:[m[32m118[m[36m:[m    "/[1;31mapi/notifications/preferences[m",
+[35msrc/lib/notifications.ts[m[36m:[m[32m158[m[36m:[m      "/[1;31mapi/notifications/unsubscribe[m",
+[35msrc/lib/notifications.ts[m[36m:[m[32m178[m[36m:[m    "/[1;31mapi/notifications/preferences[m",
+[35msrc/lib/notifications.ts[m[36m:[m[32m207[m[36m:[m    "/[1;31mapi/notifications/preferences[m",
