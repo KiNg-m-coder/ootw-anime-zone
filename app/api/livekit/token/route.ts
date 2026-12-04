@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
     // Only admins can publish their screen.
     if (role === "publisher" && !isAdmin) {
       return NextResponse.json(
-        { error: "Only Anime Zone admins can start a stream." },
+        { error: "Only Anizoni admins can start a stream." },
         { status: 403 }
       );
     }

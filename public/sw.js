@@ -8,16 +8,16 @@ self.addEventListener("push", (event) => {
     data = event.data.json();
   } catch {
     data = {
-      title: "Anime Zone",
+      title: "Anizoni",
       body: event.data.text(),
     };
   }
 
-  const title = data.title || "Anime Zone";
+  const title = data.title || "Anizoni";
   const options = {
     body: data.body || "You have a new notification.",
-    icon: "/icon-192.png",
-    badge: "/icon-192.png",
+    icon: "/icons/icon-192.png",
+    badge: "/icons/icon-192.png",
     data: {
       url: data.url || "/",
     },

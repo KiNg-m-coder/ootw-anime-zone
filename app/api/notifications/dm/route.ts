@@ -73,7 +73,7 @@ try {
     message.recipient_id,
     "direct_messages",
     {
-      title: "New Anime Zone message",
+      title: "New Anizoni message",
       body: "You have a new private message.",
       url: "/",
       tag: `dm-${message.id}`,

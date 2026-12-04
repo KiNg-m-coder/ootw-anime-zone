@@ -24,7 +24,7 @@ const ANIME_THEMES: { id: AnimeTheme; label: string; emoji: string }[] = [
   { id: "dark", label: "Dark", emoji: "🌙" },
   { id: "neon-blue", label: "Neon Blue", emoji: "💠" },
   { id: "neon-purple", label: "Neon Purple", emoji: "💜" },
-  { id: "snow-blue", label: "Anime Zone Snow Blue", emoji: "❄️" },
+  { id: "snow-blue", label: "Anizoni Snow Blue", emoji: "❄️" },
 ];
 
 type Profile = {
@@ -251,7 +251,7 @@ function StickerPicker({ onSelect, onClose }: { onSelect: (url: string) => void;
   return (
     <div className="fixed bottom-[88px] left-3 z-[120] flex max-h-[min(430px,65dvh)] w-[min(370px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border border-[#454b66] bg-[#171a27] text-white shadow-2xl sm:bottom-24 sm:left-6">
       <div className="flex items-center gap-2 border-b border-[#34384d] p-3">
-        <div className="min-w-0 flex-1"><p className="text-sm font-black">Anime Zone Stickers</p><p className="text-[10px] text-[#aeb7d5]">Powered by GIPHY</p></div>
+        <div className="min-w-0 flex-1"><p className="text-sm font-black">Anizoni Stickers</p><p className="text-[10px] text-[#aeb7d5]">Powered by GIPHY</p></div>
         <button type="button" onClick={onClose} aria-label="Close stickers" className="rounded-lg px-2 py-1 text-lg text-[#aeb7d5] hover:bg-[#30364c]">×</button>
       </div>
       <form onSubmit={(event) => { event.preventDefault(); void loadStickers(query); }} className="flex gap-2 border-b border-[#34384d] p-3">
@@ -277,7 +277,7 @@ function StickerPicker({ onSelect, onClose }: { onSelect: (url: string) => void;
 
 type WatchEmbedInfo = { type: "youtube" | "vimeo" | "instagram" | "tiktok" | "video" | "invalid"; src: string };
 
-function WatchRoomPlayer({ client, room, getEmbed }: { client: ReturnType<typeof createClient>; room: WatchRoom; getEmbed: (url: string) => WatchEmbedInfo }) {
+function WatchRoomPlayer({ client, room, getEmbed, isHost }: { client: ReturnType<typeof createClient>; room: WatchRoom; getEmbed: (url: string) => WatchEmbedInfo; isHost: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const applyingRemote = useRef(false);
@@ -374,9 +374,11 @@ function WatchRoomPlayer({ client, room, getEmbed }: { client: ReturnType<typeof
 
   if (!room.video_url || embed.type === "invalid") return <div className="flex h-full w-full min-h-0 flex-col items-center justify-center overflow-hidden px-4 text-center"><span className="text-3xl sm:text-4xl">📺</span><p className="mt-2 text-sm font-black text-white">No stream added yet</p><p className="mt-1 max-w-[min(90%,24rem)] text-xs leading-5 text-[#929ab8]">Add a supported video link below to start watching together.</p></div>;
 
-  return <div className="flex h-full min-h-0 flex-col bg-black">
-    <div className="relative min-h-0 flex-1 bg-black">{embed.type === "video" ? <video ref={videoRef} key={room.video_url} src={embed.src} controls playsInline onLoadedMetadata={() => { if (room.playback_updated_at) applyRemote(room, true); }} onPlay={() => { if (!applyingRemote.current) void saveState(videoRef.current?.currentTime || 0, true); }} onPause={() => { if (!applyingRemote.current) void saveState(videoRef.current?.currentTime || 0, false); }} onSeeked={() => { if (!applyingRemote.current) void saveState(videoRef.current?.currentTime || 0, playingRef.current); }} onTimeUpdate={() => setCurrentTime(videoRef.current?.currentTime || 0)} className="h-full w-full bg-black object-contain" /> : <iframe ref={iframeRef} key={room.video_url} src={embed.src} onLoad={() => { if (room.playback_updated_at) applyRemote(room, true); }} title={`${room.name} stream`} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen className="h-full w-full border-0 bg-black" />}</div>
-    {supportsSync ? <div className="flex shrink-0 items-center justify-center gap-2 border-t border-[#303449] bg-[#171a27] px-2 py-2"><button type="button" onClick={() => void seekBy(-10)} className="rounded-lg border border-[#414760] bg-[#22263a] px-3 py-2 text-[10px] font-black text-white">−10s</button><button type="button" onClick={() => void togglePlayback()} className="min-w-24 rounded-lg bg-[#8055d6] px-4 py-2 text-[10px] font-black text-white">{isPlaying ? "Ⅱ PAUSE FOR ALL" : "▶ PLAY FOR ALL"}</button><button type="button" onClick={() => void seekBy(10)} className="rounded-lg border border-[#414760] bg-[#22263a] px-3 py-2 text-[10px] font-black text-white">+10s</button><span className="hidden text-[9px] text-[#929ab8] sm:inline">Shared controls · {Math.floor(currentTime / 60)}:{String(Math.floor(currentTime % 60)).padStart(2,"0")}</span></div> : <p className="shrink-0 border-t border-[#303449] bg-[#171a27] px-3 py-2 text-center text-[9px] text-[#929ab8]">Playback controls for this provider are handled by its embedded player; shared playback sync may not be available.</p>}
+  return <div className="relative flex h-full min-h-0 w-full flex-col bg-black">
+    <div className="relative min-h-0 flex-1 bg-black">{embed.type === "video" ? <video ref={videoRef} key={room.video_url} src={embed.src} controls={false} playsInline preload="metadata" onLoadedMetadata={() => { if (room.playback_updated_at) applyRemote(room, true); }} onPlay={() => { if (!applyingRemote.current) void saveState(videoRef.current?.currentTime || 0, true); }} onPause={() => { if (!applyingRemote.current) void saveState(videoRef.current?.currentTime || 0, false); }} onSeeked={() => { if (!applyingRemote.current) void saveState(videoRef.current?.currentTime || 0, playingRef.current); }} onTimeUpdate={() => setCurrentTime(videoRef.current?.currentTime || 0)} className="h-full w-full bg-black object-contain" /> : <iframe ref={iframeRef} key={room.video_url} src={embed.src} onLoad={() => { if (room.playback_updated_at) applyRemote(room, true); }} title={`${room.name} stream`} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen className="h-full w-full border-0 bg-black" />}</div>
+    {isHost && supportsSync && <div className="pointer-events-none absolute inset-0 flex items-center justify-center"><div className="pointer-events-auto flex items-center gap-3 rounded-full border border-white/15 bg-black/65 px-3 py-2 shadow-2xl backdrop-blur-md"><button type="button" aria-label="Back 10 seconds" onClick={() => void seekBy(-10)} className="flex h-11 w-11 items-center justify-center rounded-full text-lg font-black text-white hover:bg-white/15">↶<span className="sr-only">10</span></button><button type="button" aria-label={isPlaying ? "Pause for everyone" : "Play for everyone"} onClick={() => void togglePlayback()} className="flex h-14 w-14 items-center justify-center rounded-full bg-violet-600 text-xl font-black text-white shadow-lg shadow-violet-950/50">{isPlaying ? "Ⅱ" : "▶"}</button><button type="button" aria-label="Forward 10 seconds" onClick={() => void seekBy(10)} className="flex h-11 w-11 items-center justify-center rounded-full text-lg font-black text-white hover:bg-white/15">↷<span className="sr-only">10</span></button></div></div>}
+    {isHost && supportsSync && <div className="pointer-events-none absolute bottom-3 left-3 rounded-full bg-black/60 px-3 py-1 text-[10px] font-semibold text-white/80">Shared playback · {Math.floor(currentTime / 60)}:{String(Math.floor(currentTime % 60)).padStart(2,"0")}</div>}
+    {!supportsSync && <div className="absolute bottom-3 left-3 right-3 rounded-lg bg-black/65 px-3 py-2 text-center text-[10px] text-white/80">This provider manages its own playback controls; synchronisation may be limited.</div>}
   </div>;
 }
 
@@ -511,7 +513,7 @@ function LeaderboardComingSoon({ client, userId }: { client: ReturnType<typeof c
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_0%,rgba(0,139,255,.2),transparent_48%),linear-gradient(180deg,#071326_0%,#050b18_65%)]" />
     <div className="relative z-10 mx-auto w-full max-w-6xl">
       <div className="text-center">
-        <p className="text-[9px] font-black tracking-[.55em] text-sky-300/70 sm:text-[10px]">ANIME ZONE · HUNTER ASSOCIATION</p>
+        <p className="text-[9px] font-black tracking-[.55em] text-sky-300/70 sm:text-[10px]">ANIZONI · HUNTER ASSOCIATION</p>
         <h1 className="mt-2 text-3xl font-black tracking-[.08em] sm:text-5xl">HUNTER <span className="text-sky-300">RANKINGS</span></h1>
         <p className="mt-2 text-[10px] font-bold tracking-[.25em] text-slate-400">WEEKLY HUNTER SEASON · SCORES RESET EVERY MONDAY</p>
       </div>
@@ -534,7 +536,7 @@ function LeaderboardComingSoon({ client, userId }: { client: ReturnType<typeof c
         <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-400">Join the rankings to compete for AZ, build your future EXP level, and earn your place among the hunters. Only members who join are ranked.</p>
         <button type="button" onClick={() => void joinRankings()} disabled={joining} className="mt-6 w-full rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 px-5 py-3.5 text-sm font-black tracking-wider text-white shadow-[0_0_25px_rgba(14,165,233,.25)] transition hover:brightness-110 disabled:opacity-50">{joining ? "REGISTERING…" : "JOIN THE RANKINGS"}</button>
       </div>}
-        {category === "exp" ? <div className="mx-auto mt-8 max-w-xl rounded-3xl border border-sky-300/20 bg-[#0b172b]/90 px-6 py-12 text-center"><div className="text-4xl">✧</div><p className="mt-4 text-xs font-black tracking-[.35em] text-sky-300">EXPERIENCE SYSTEM</p><h2 className="mt-3 text-2xl font-black">Coming soon.</h2><p className="mt-3 text-sm leading-6 text-slate-400">EXP will come from being active in Anime Zone, sending messages, and joining Watch. Levels and rewards will be introduced in a later update.</p></div> : <>
+        {category === "exp" ? <div className="mx-auto mt-8 max-w-xl rounded-3xl border border-sky-300/20 bg-[#0b172b]/90 px-6 py-12 text-center"><div className="text-4xl">✧</div><p className="mt-4 text-xs font-black tracking-[.35em] text-sky-300">EXPERIENCE SYSTEM</p><h2 className="mt-3 text-2xl font-black">Coming soon.</h2><p className="mt-3 text-sm leading-6 text-slate-400">EXP will come from being active in Anizoni, sending messages, and joining Watch. Levels and rewards will be introduced in a later update.</p></div> : <>
         <div className="mt-7 grid grid-cols-3 items-end gap-2 sm:mx-auto sm:max-w-3xl sm:gap-5">
           {[podium.find((row) => row.rank === 2), podium.find((row) => row.rank === 1), podium.find((row) => row.rank === 3)].map((row, index) => {
             const rank = index === 0 ? 2 : index === 1 ? 1 : 3;
@@ -615,9 +617,9 @@ function DMVoiceControls({ friendName, minimized, onMinimize, onReturn, onLeave 
 
   return <div className="fixed inset-0 z-[160] flex items-center justify-center bg-[#050711]/95 p-4 backdrop-blur-xl">
     <div className="relative w-full max-w-md rounded-[2rem] border border-violet-300/20 bg-gradient-to-b from-[#20243a] to-[#10121b] p-6 text-center text-white shadow-[0_25px_90px_rgba(0,0,0,.65)]">
-      <button type="button" onClick={onMinimize} aria-label="Minimize call and return to Anime Zone" title="Return to Anime Zone" className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/[.06] text-xl text-slate-200 transition hover:bg-white/10">⌄</button>
+      <button type="button" onClick={onMinimize} aria-label="Minimize call and return to Anizoni" title="Return to Anizoni" className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/[.06] text-xl text-slate-200 transition hover:bg-white/10">⌄</button>
       <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-full border border-violet-300/30 bg-violet-500/10 text-4xl">📞</div>
-      <p className="mt-5 text-[10px] font-black tracking-[.3em] text-violet-200/70">ANIME ZONE VOICE</p>
+      <p className="mt-5 text-[10px] font-black tracking-[.3em] text-violet-200/70">ANIZONI VOICE</p>
       <h2 className="mt-2 text-2xl font-black">{friendName}</h2>
       <p className="mt-2 text-sm text-slate-400">{remoteParticipants.length ? (remoteSpeaking ? "They're speaking" : "Connected · voice call active") : "Waiting for them to join…"}</p>
       <div className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-300"><span className={`h-2.5 w-2.5 rounded-full ${remoteSpeaking ? "animate-pulse bg-emerald-400" : "bg-slate-500"}`} />{remoteParticipants.length ? "Friend connected" : "Invite sent"}</div>
@@ -627,7 +629,7 @@ function DMVoiceControls({ friendName, minimized, onMinimize, onReturn, onLeave 
       </div>
       <p className="mt-3 text-[11px] text-slate-400">{micEnabled ? "Microphone on · tap to mute" : "You're muted · tap to enable your microphone"}</p>
       {micError && <p role="alert" className="mt-3 rounded-xl border border-rose-400/20 bg-rose-500/10 p-3 text-xs text-rose-200">{micError}</p>}
-      <p className="mt-5 text-[10px] leading-5 text-slate-500">Tap the down arrow to return to Anime Zone without ending your call. Your microphone stays off until you choose to enable it.</p>
+      <p className="mt-5 text-[10px] leading-5 text-slate-500">Tap the down arrow to return to Anizoni without ending your call. Your microphone stays off until you choose to enable it.</p>
     </div>
   </div>;
 }
@@ -785,7 +787,7 @@ export default function Home() {
       event.preventDefault();
       setInstallPrompt(event as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> });
     };
-    const handleInstalled = () => { setAppInstalled(true); setInstallPrompt(null); setInstallMessage("Anime Zone is installed on this device."); };
+    const handleInstalled = () => { setAppInstalled(true); setInstallPrompt(null); setInstallMessage("Anizoni is installed on this device."); };
     window.addEventListener("beforeinstallprompt", handlePrompt);
     window.addEventListener("appinstalled", handleInstalled);
     return () => { window.removeEventListener("beforeinstallprompt", handlePrompt); window.removeEventListener("appinstalled", handleInstalled); };
@@ -799,7 +801,7 @@ export default function Home() {
     }
     await installPrompt.prompt();
     const choice = await installPrompt.userChoice;
-    if (choice.outcome === "accepted") setInstallMessage("Anime Zone installation started.");
+    if (choice.outcome === "accepted") setInstallMessage("Anizoni installation started.");
     setInstallPrompt(null);
   }
 
@@ -901,7 +903,15 @@ export default function Home() {
   const [watchRoomVideoDraft, setWatchRoomVideoDraft] = useState("");
   const [watchRoomVideoSaving, setWatchRoomVideoSaving] = useState(false);
   const [watchRoomVideoError, setWatchRoomVideoError] = useState("");
+  const [watchChatOpen, setWatchChatOpen] = useState(false);
   const watchRoomScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!activeWatchRoom) return;
+    const orientation = window.screen.orientation as ScreenOrientation & { lock?: (value: "landscape") => Promise<void>; unlock?: () => void };
+    void orientation.lock?.("landscape").catch(() => undefined);
+    return () => { try { orientation.unlock?.(); } catch { /* browser may not support orientation unlock */ } };
+  }, [activeWatchRoom?.id]);
 
   // Shared sticker picker state for DMs, Global and Watch room chat.
   const [stickerPickerTarget, setStickerPickerTarget] = useState<StickerTarget | null>(null);
@@ -998,7 +1008,7 @@ export default function Home() {
     }
   }
 
-  // Restore an existing guest or registered session when Anime Zone is reopened.
+  // Restore an existing guest or registered session when Anizoni is reopened.
   // Supabase persists the auth session in this browser until the user logs out.
   useEffect(() => {
     let cancelled = false;
@@ -1037,7 +1047,7 @@ export default function Home() {
 
   function AdminName({ value }: { value: string }) {
     if (!isAnimeZoneAdmin(value)) return <span className="inline-flex items-center gap-1.5">{value}<span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-black tracking-wide text-emerald-400">JUNIOR</span></span>;
-    return <span className="inline-flex items-center gap-1"><span className="bg-gradient-to-r from-red-500 via-amber-400 via-green-500 via-cyan-500 via-blue-500 to-fuchsia-500 bg-clip-text font-black text-transparent">{value}</span><span aria-label="Anime Zone admin" title="Anime Zone admin" className="text-red-500">👑</span></span>;
+    return <span className="inline-flex items-center gap-1"><span className="bg-gradient-to-r from-red-500 via-amber-400 via-green-500 via-cyan-500 via-blue-500 to-fuchsia-500 bg-clip-text font-black text-transparent">{value}</span><span aria-label="Anizoni admin" title="Anizoni admin" className="text-red-500">👑</span></span>;
   }
 
   function validUsername(value: string) {
@@ -1280,7 +1290,7 @@ export default function Home() {
         if (sequence !== friendSearchSequence.current) return;
         console.error("Friend search error:", err);
         setFriendSearchResults([]);
-        setFriendError(err instanceof Error ? err.message : "Could not search Anime Zone users.");
+        setFriendError(err instanceof Error ? err.message : "Could not search Anizoni users.");
       } finally {
         if (sequence === friendSearchSequence.current) setFriendSearchLoading(false);
       }
@@ -1836,7 +1846,7 @@ if (insertedMessage?.id) {
       // controls the interface and avoids unnecessary requests.
       const { data: adminResult, error: adminCheckError } = await supabase.rpc("anime_is_admin");
       if (adminCheckError) throw adminCheckError;
-      if (adminResult !== true) throw new Error("Only Anime Zone admins can delete Global Chat messages.");
+      if (adminResult !== true) throw new Error("Only Anizoni admins can delete Global Chat messages.");
 
       const { error: deleteError } = await supabase
         .from("anime_global_messages")
@@ -1955,7 +1965,7 @@ if (insertedMessage?.id) {
       const enrichedRooms = rows.map((room) => {
         const name = names?.find((item) => item.user_id === room.created_by);
         const profileRow = profiles?.find((item) => item.user_id === room.created_by);
-        return { ...room, member_count: (members ?? []).filter((member) => member.room_id === room.id).length, creator_username: name?.username || "Anime Zone member", creator_display_name: profileRow?.display_name || name?.username || "Anime Zone member" };
+        return { ...room, member_count: (members ?? []).filter((member) => member.room_id === room.id).length, creator_username: name?.username || "Anizoni member", creator_display_name: profileRow?.display_name || name?.username || "Anizoni member" };
       }) as WatchRoom[];
       setWatchRooms(enrichedRooms.filter((room) => room.member_count > 0));
     } catch (err) {
@@ -2041,7 +2051,7 @@ if (insertedMessage?.id) {
         supabase.from("anime_usernames").select("username").eq("user_id", room.created_by).maybeSingle(),
         supabase.from("anime_profiles").select("display_name").eq("user_id", room.created_by).maybeSingle(),
       ]);
-      const active = { ...room, member_count: 0, creator_username: name?.username || "Anime Zone member", creator_display_name: creator?.display_name || name?.username || "Anime Zone member" } as WatchRoom;
+      const active = { ...room, member_count: 0, creator_username: name?.username || "Anizoni member", creator_display_name: creator?.display_name || name?.username || "Anizoni member" } as WatchRoom;
       setActiveWatchRoom(active);
       setWatchRoomVideoDraft(room.video_url || "");
       setWatchRoomNotice("");
@@ -2081,6 +2091,7 @@ if (insertedMessage?.id) {
       const { error } = await supabase.rpc("anime_watch_leave_room", { p_room_id: roomId });
       if (error) throw error;
       setActiveWatchRoom(null);
+      setWatchChatOpen(false);
       setWatchRoomMessages([]);
       setWatchRoomMembers([]);
       setWatchRoomNotice("");
@@ -2483,7 +2494,7 @@ if (insertedMessage?.id) {
 
   async function deleteSuggestion(suggestionId: string) {
     if (!isAdmin) {
-      setSuggestionError("Only Anime Zone admins can delete community suggestions.");
+      setSuggestionError("Only Anizoni admins can delete community suggestions.");
       return;
     }
 
@@ -2883,7 +2894,7 @@ if (insertedMessage?.id) {
 
   async function sendPasswordReset() {
     if (!email.trim()) {
-      setError("Enter the email address for your Anime Zone account first.");
+      setError("Enter the email address for your Anizoni account first.");
       return;
     }
     setSendingReset(true);
@@ -2931,7 +2942,7 @@ if (insertedMessage?.id) {
 
       if (!savedUsername) {
         throw new Error(
-          "Your account has no saved Anime Zone username. Please contact support."
+          "Your account has no saved Anizoni username. Please contact support."
         );
       }
 
@@ -2943,7 +2954,7 @@ if (insertedMessage?.id) {
       console.error("Sign in error:", err);
       const message = err instanceof Error ? err.message : "Could not sign in.";
       setError(message.toLowerCase().includes("invalid login credentials")
-        ? "Email or password is incorrect. Use the email you registered with, or choose Forgot password? to reset it. Your Anime Zone username alone cannot sign you in."
+        ? "Email or password is incorrect. Use the email you registered with, or choose Forgot password? to reset it. Your Anizoni username alone cannot sign you in."
         : message);
     } finally {
       setLoading(false);
@@ -3181,10 +3192,11 @@ if (insertedMessage?.id) {
 
   if (restoringSession) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#11131d] text-[#f4f5fb]">
-        <div className="text-center">
-          <img src="/az-logo.png" alt="Anime Zone" className="mx-auto h-20 w-20 rounded-2xl object-cover" />
-          <p className="mt-5 text-sm font-semibold text-[#686184]">Entering Anime Zone...</p>
+      <main className="anizoni-splash min-h-screen" role="status" aria-label="Entering the Anizoni world">
+        <div className="anizoni-splash__content">
+          <img src="/anizoni-logo.webp" alt="Anizoni official logo" className="anizoni-splash__logo" />
+          <p className="anizoni-splash__message">Entering the Anizoni World...</p>
+          <span className="anizoni-splash__loader" aria-hidden="true"><i /><i /><i /></span>
         </div>
       </main>
     );
@@ -3196,9 +3208,9 @@ if (insertedMessage?.id) {
         <div className="relative z-10 mx-auto flex min-h-screen max-w-6xl flex-col px-6">
           <header className="flex items-center justify-between py-7">
             <div className="flex items-center gap-3">
-              <img src="/az-logo.png" alt="AZ" className="h-11 w-11 rounded-xl object-cover ring-1 ring-purple-400/60 shadow-lg shadow-purple-900/40" />
+              <img src="/anizoni-logo.webp" alt="Anizoni logo" className="h-11 w-11 rounded-xl bg-white object-contain ring-1 ring-purple-400/60 shadow-lg shadow-purple-900/40" />
               <span className="text-lg font-black tracking-wide">
-                OOTW <span className="text-[#7561c8]">ANIME ZONE</span>
+                <span className="text-[#b69aff]">ANIZONI</span>
               </span>
             </div>
             <span className="rounded-full border border-[#d9d4ff] bg-[#ffffff]/80 px-4 py-2 text-xs font-semibold text-[#6555a5]">
@@ -3208,7 +3220,7 @@ if (insertedMessage?.id) {
 
           <section className="flex flex-1 flex-col items-center justify-center py-16 text-center">
             <div className="mb-8 rounded-[2.5rem] bg-gradient-to-br from-fuchsia-500 via-violet-500 to-cyan-400 p-1 shadow-2xl shadow-purple-950/70">
-              <img src="/az-logo.png" alt="Anime Zone AZ logo" className="h-36 w-36 rounded-[2.2rem] object-cover" />
+              <img src="/anizoni-logo.webp" alt="Anizoni official logo" className="h-36 w-36 rounded-[2.2rem] bg-white object-contain p-2" />
             </div>
 
             <p className="mb-4 rounded-full bg-[#ffffff] px-5 py-2 text-xs font-bold uppercase tracking-[0.25em] text-[#6555a5] shadow-sm">
@@ -3217,7 +3229,7 @@ if (insertedMessage?.id) {
 
             <h1 className="text-5xl font-black leading-tight sm:text-7xl">
               Welcome to
-              <span className="block text-[#7561c8]">Anime Zone.</span>
+              <span className="block text-[#a78bfa]">Anizoni.</span>
             </h1>
 
             <p className="mt-6 max-w-xl text-base leading-8 text-[#686184] sm:text-lg">
@@ -3229,11 +3241,11 @@ if (insertedMessage?.id) {
               onClick={() => goTo("choose")}
               className="mt-10 rounded-2xl bg-[#8b5cf6] px-10 py-4 font-bold text-white shadow-lg shadow-purple-950/50 transition hover:-translate-y-1 hover:bg-[#7c3aed]"
             >
-              Enter Anime Zone →
+              Enter Anizoni →
             </button>
 
             <p className="mt-12 text-xs font-medium tracking-wide text-[#85809d]">
-              BUILT BY OOTW · OUT OF THIS WORLD
+              BUILT FOR THE ANIME COMMUNITY
             </p>
           </section>
         </div>
@@ -3249,8 +3261,8 @@ if (insertedMessage?.id) {
             ← Back
           </button>
 
-          <img src="/az-logo.png" alt="Anime Zone AZ logo" className="mt-7 h-20 w-20 rounded-2xl object-cover ring-2 ring-purple-400/50 shadow-lg shadow-purple-900/40" />
-          <h1 className="mt-5 text-3xl font-black">Join Anime Zone</h1>
+          <img src="/anizoni-logo.webp" alt="Anizoni official logo" className="mt-7 h-24 w-24 rounded-2xl bg-white object-contain p-2 ring-2 ring-purple-400/50 shadow-lg shadow-purple-900/40" />
+          <h1 className="mt-5 text-3xl font-black">Join Anizoni</h1>
           <p className="mt-3 text-sm leading-6 text-[#6e6889]">
             Choose how you want to enter our community.
           </p>
@@ -3303,7 +3315,7 @@ if (insertedMessage?.id) {
             ← Back
           </button>
 
-          <img src="/az-logo.png" alt="Anime Zone AZ logo" className="mt-6 h-20 w-20 rounded-2xl object-cover ring-2 ring-purple-400/50 shadow-lg shadow-purple-900/40" />
+          <img src="/anizoni-logo.webp" alt="Anizoni official logo" className="mt-6 h-24 w-24 rounded-2xl bg-white object-contain p-2 ring-2 ring-purple-400/50 shadow-lg shadow-purple-900/40" />
 
           <p className="mt-5 text-xs font-bold uppercase tracking-[0.2em] text-[#7664c2]">
             {isGuest ? "Guest access" : isSignup ? "Create your account" : "Welcome back"}
@@ -3450,7 +3462,6 @@ if (insertedMessage?.id) {
         .az-theme-root[data-az-theme="snow-blue"] { background:#eaf7ff; color:#15314a; }
         .az-theme-root[data-az-theme="light"] [class*="bg-[#"] { background-color:#fff !important; border-color:#d8e0ec !important; }
         .az-theme-root[data-az-theme="snow-blue"] [class*="bg-[#"] { background-color:#e5f4ff !important; border-color:#b7d9f2 !important; }
-        .az-theme-root[data-az-theme="rain"] [class*="bg-[#"] { background-color:#17263a !important; border-color:#344a66 !important; }
         .az-theme-root[data-az-theme="neon-blue"] [class*="bg-[#"] { background-color:#0b2238 !important; }
         .az-theme-root[data-az-theme="neon-purple"] [class*="bg-[#"] { background-color:#26143b !important; }
         .az-theme-root[data-az-theme="light"] .text-white:not(button), .az-theme-root[data-az-theme="snow-blue"] .text-white:not(button) { color:#243449 !important; }
@@ -3479,7 +3490,7 @@ if (insertedMessage?.id) {
               setDisplayName(profile?.display_name || username); setBio(profile?.bio || "");
               setProfileError(""); setProfileMenuOpen(true); setEditingProfile(false);
             }} aria-label="Open your profile" className="relative h-12 w-12 shrink-0 overflow-visible rounded-full border-2 border-[#7771a8] bg-[#272a3a] shadow-lg">
-              <span className="block h-full w-full overflow-hidden rounded-full">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />}</span>
+              <span className="block h-full w-full overflow-hidden rounded-full">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/anizoni-logo.webp" alt="Anizoni" className="h-full w-full bg-white object-contain p-1" />}</span>
               {isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full border border-amber-200 bg-[#392b08] text-[11px] text-amber-200 shadow-[0_0_14px_4px_rgba(251,191,36,.55)]">♛</span>}
             </button>
 {tab !== "lobby" &&             <button type="button" onClick={() => {
@@ -3500,38 +3511,38 @@ if (insertedMessage?.id) {
                 
         
                 {themeMessage && <p className="mt-2 rounded-lg bg-black/20 p-2 text-[11px] text-[#cbd5e1]">{themeMessage}</p>}
-                <p className="mt-2 text-[10px] leading-4 text-[#929ab8]">Your theme is personal and does not change anyone else’s Anime Zone.</p>
+                <p className="mt-2 text-[10px] leading-4 text-[#929ab8]">Your theme is personal and does not change anyone else’s Anizoni.</p>
               </div>}
             </div>
             <button type="button" onClick={() => void logOut()} disabled={loading} className="rounded-xl border border-[#41445b] bg-[#202333] px-3 py-2 text-xs font-bold text-[#d8daea] hover:bg-[#30354b] disabled:opacity-50">{loading ? "…" : "Log out"}</button>
           </div>
         </header>}
         {(tab === "lobby" || tab === "leaderboard") && !appInstalled && <div className="pb-3">
-          <button type="button" onClick={() => void installAnimeZone()} className="flex w-full items-center justify-center gap-2 rounded-xl border border-violet-300/20 bg-violet-500/10 px-4 py-3 text-xs font-black text-violet-100 transition hover:bg-violet-500/20">⬇ Install Anime Zone</button>
+          <button type="button" onClick={() => void installAnimeZone()} className="flex w-full items-center justify-center gap-2 rounded-xl border border-violet-300/20 bg-violet-500/10 px-4 py-3 text-xs font-black text-violet-100 transition hover:bg-violet-500/20">⬇ Install Anizoni</button>
           {installMessage && <p role="status" className="mt-2 text-center text-[11px] text-violet-200/70">{installMessage}</p>}
         </div>}
 
         {tab === "lobby" ? (
           <section className={`mx-auto w-full max-w-5xl space-y-6 pb-8 ${isPreLaunch ? "min-h-[calc(100dvh-190px)]" : ""}`}>
             {isPreLaunch ? <div className="flex min-h-[calc(100dvh-210px)] flex-col items-center justify-center overflow-hidden rounded-3xl border border-sky-300/15 bg-[radial-gradient(ellipse_at_center,rgba(13,45,78,.42),#02040a_70%)] px-5 py-12 text-center shadow-[0_25px_90px_rgba(0,0,0,.65)]">
-              <p className="text-[10px] font-black tracking-[.55em] text-sky-300/65">ANIME ZONE · SYSTEM UPDATE</p>
+              <p className="text-[10px] font-black tracking-[.55em] text-sky-300/65">ANIZONI · SYSTEM UPDATE</p>
               <div className="my-8 flex h-24 w-24 items-center justify-center rounded-full border border-sky-300/20 bg-sky-400/[.06] text-5xl shadow-[0_0_70px_rgba(14,165,233,.16)]">🌑</div>
               <p className="text-xs font-black tracking-[.28em] text-violet-200/70">15 VOTES FOR SOLO LEVELING</p>
               <h1 className="mt-4 text-4xl font-black tracking-tight text-white sm:text-6xl">UPDATE 2</h1>
-              <p className="mt-3 max-w-md text-sm leading-6 text-slate-400">The Shadow Monarch is approaching. Anime Zone is preparing something new.</p>
+              <p className="mt-3 max-w-md text-sm leading-6 text-slate-400">The Shadow Monarch is approaching. Anizoni is preparing something new.</p>
               <div className="mt-9 grid grid-cols-4 gap-2 sm:gap-4">
                 {[{label:"DAYS",value:rolloutDays},{label:"HOURS",value:rolloutHours},{label:"MINUTES",value:rolloutMinutes},{label:"SECONDS",value:rolloutSeconds}].map((item) => <div key={item.label} className="min-w-0 rounded-2xl border border-sky-300/15 bg-[#080f1c]/90 px-3 py-4 sm:min-w-20 sm:px-5"><p className="text-2xl font-black tabular-nums text-sky-100 sm:text-4xl">{String(item.value).padStart(2,"0")}</p><p className="mt-1 text-[8px] font-black tracking-[.2em] text-sky-300/50">{item.label}</p></div>)}
               </div>
               <p className="mt-8 text-[10px] font-bold tracking-[.2em] text-slate-600">ARISE OF THE SHADOW MONARCH · 1 DECEMBER · 00:00 SAST</p>
             </div> : <>
-            <div className="relative overflow-hidden rounded-2xl border border-sky-300/20 bg-gradient-to-r from-[#08172a] via-[#101b34] to-[#08111f] px-5 py-4 text-center shadow-[0_0_35px_rgba(14,165,233,.12)]"><p className="text-[9px] font-black tracking-[.35em] text-sky-300/65">ANIME ZONE · UPDATE 2</p><h2 className="mt-1 text-xl font-black tracking-wide text-white sm:text-2xl">ARISE OF THE SHADOW MONARCH</h2><p className="mt-1 text-[10px] text-sky-100/55">The new era begins now.</p></div>
+            <div className="relative overflow-hidden rounded-2xl border border-sky-300/20 bg-gradient-to-r from-[#08172a] via-[#101b34] to-[#08111f] px-5 py-4 text-center shadow-[0_0_35px_rgba(14,165,233,.12)]"><p className="text-[9px] font-black tracking-[.35em] text-sky-300/65">ANIZONI · UPDATE 2</p><h2 className="mt-1 text-xl font-black tracking-wide text-white sm:text-2xl">ARISE OF THE SHADOW MONARCH</h2><p className="mt-1 text-[10px] text-sky-100/55">The new era begins now.</p></div>
             <div className="relative overflow-hidden rounded-3xl border border-sky-300/15 bg-gradient-to-br from-[#101b31] via-[#0a1222] to-black p-5 shadow-[0_18px_65px_rgba(0,0,0,.45)] sm:p-7">
               <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-sky-500/10 blur-3xl" />
-              <p className="relative text-[9px] font-black tracking-[.45em] text-sky-300/70">ANIME ZONE · COMMUNITY HUB</p>
+              <p className="relative text-[9px] font-black tracking-[.45em] text-sky-300/70">ANIZONI · COMMUNITY HUB</p>
               <h1 className="relative mt-2 text-3xl font-black tracking-tight text-white sm:text-4xl">Welcome back, <span className="text-sky-300">{profile?.display_name || username}</span></h1>
               <p className="relative mt-2 max-w-xl text-sm leading-6 text-slate-400">Your home for anime, community votes, announcements and the next big theme.</p>
               <div className="relative mt-6 grid grid-cols-2 gap-3">
-                <div className="rounded-2xl border border-white/10 bg-white/[.045] p-4"><p className="text-[9px] font-black tracking-[.22em] text-slate-400">TOTAL VISITS</p><p className="mt-2 text-2xl font-black tabular-nums text-white sm:text-3xl">{siteVisits.toLocaleString()}</p><p className="mt-1 text-[10px] text-slate-500">All-time Anime Zone visits</p></div>
+                <div className="rounded-2xl border border-white/10 bg-white/[.045] p-4"><p className="text-[9px] font-black tracking-[.22em] text-slate-400">TOTAL VISITS</p><p className="mt-2 text-2xl font-black tabular-nums text-white sm:text-3xl">{siteVisits.toLocaleString()}</p><p className="mt-1 text-[10px] text-slate-500">All-time Anizoni visits</p></div>
                 <button type="button" onClick={() => { setActivePeopleOpen(true); void loadActivePeople(); }} className="rounded-2xl border border-emerald-300/20 bg-emerald-400/[.07] p-4 text-left transition hover:border-emerald-300/40 hover:bg-emerald-400/[.12]"><div className="flex items-center justify-between gap-2"><p className="text-[9px] font-black tracking-[.22em] text-emerald-200/80">ACTIVE PEOPLE</p><span className="flex h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,.8)]" /></div><p className="mt-2 text-2xl font-black tabular-nums text-white sm:text-3xl">{onlineNow.toLocaleString()}</p><p className="mt-1 text-[10px] text-emerald-100/50">Tap to see who's online · ↗</p></button>
               </div>
             </div>
@@ -3555,21 +3566,21 @@ if (insertedMessage?.id) {
 
             <section className="overflow-hidden rounded-3xl border border-amber-300/15 bg-[#10131f] shadow-[0_16px_50px_rgba(0,0,0,.28)]">
               <div className="flex items-center justify-between gap-3 border-b border-white/[.07] px-4 py-4 sm:px-6"><div><p className="text-[9px] font-black tracking-[.35em] text-amber-200/55">OFFICIAL UPDATES</p><h2 className="mt-1 text-xl font-black text-white">Admin Announcements</h2></div><span className="rounded-lg border border-amber-300/20 bg-amber-300/[.07] px-2.5 py-1 text-[9px] font-black tracking-wider text-amber-100">SYSTEM</span></div>
-              {isAdmin && <form onSubmit={(event) => { event.preventDefault(); void postAnnouncement(); }} className="border-b border-white/[.07] bg-amber-300/[.035] p-4 sm:p-5"><label htmlFor="lobby-announcement" className="mb-2 block text-[10px] font-black uppercase tracking-wider text-amber-100/70">Admin · Post an announcement</label><textarea id="lobby-announcement" value={announcementDraft} onChange={(event) => setAnnouncementDraft(event.target.value)} maxLength={1000} rows={3} placeholder="Share an official Anime Zone update…" className="w-full resize-y rounded-xl border border-amber-200/15 bg-black/30 px-3 py-3 text-sm text-white outline-none placeholder:text-slate-600 focus:border-amber-200/40"/><div className="mt-2 flex items-center justify-between gap-3">{announcementError && <p role="alert" className="text-xs text-rose-300">{announcementError}</p>}<button type="submit" disabled={!announcementDraft.trim() || announcementSending} className="ml-auto rounded-xl bg-amber-300 px-4 py-2.5 text-xs font-black text-[#17120a] disabled:opacity-50">{announcementSending ? "Publishing…" : "Publish announcement"}</button></div></form>}
-              <div className="divide-y divide-white/[.06]">{announcements.length === 0 ? <p className="px-5 py-10 text-center text-xs text-slate-500">No announcements yet. Official updates will appear here.</p> : announcements.map((item) => <article key={item.id} className="flex items-start gap-3 p-4 sm:px-6"><div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-amber-200/25 bg-[#24283a] text-sm font-black text-amber-100">{item.admin_avatar_url ? <img src={item.admin_avatar_url} alt={`${item.admin_username || "Admin"}'s profile`} className="h-full w-full object-cover" /> : (item.admin_display_name || item.admin_username || "A").charAt(0).toUpperCase()}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="text-xs font-black text-amber-100">{item.admin_display_name || item.admin_username || "Anime Zone Admin"}</p><span className="rounded-md bg-amber-300/10 px-1.5 py-0.5 text-[8px] font-black text-amber-200">ADMIN</span><time className="text-[9px] text-slate-600">{new Date(item.created_at).toLocaleString()}</time></div><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-200">{item.message}</p></div></article>)}</div>
+              {isAdmin && <form onSubmit={(event) => { event.preventDefault(); void postAnnouncement(); }} className="border-b border-white/[.07] bg-amber-300/[.035] p-4 sm:p-5"><label htmlFor="lobby-announcement" className="mb-2 block text-[10px] font-black uppercase tracking-wider text-amber-100/70">Admin · Post an announcement</label><textarea id="lobby-announcement" value={announcementDraft} onChange={(event) => setAnnouncementDraft(event.target.value)} maxLength={1000} rows={3} placeholder="Share an official Anizoni update…" className="w-full resize-y rounded-xl border border-amber-200/15 bg-black/30 px-3 py-3 text-sm text-white outline-none placeholder:text-slate-600 focus:border-amber-200/40"/><div className="mt-2 flex items-center justify-between gap-3">{announcementError && <p role="alert" className="text-xs text-rose-300">{announcementError}</p>}<button type="submit" disabled={!announcementDraft.trim() || announcementSending} className="ml-auto rounded-xl bg-amber-300 px-4 py-2.5 text-xs font-black text-[#17120a] disabled:opacity-50">{announcementSending ? "Publishing…" : "Publish announcement"}</button></div></form>}
+              <div className="divide-y divide-white/[.06]">{announcements.length === 0 ? <p className="px-5 py-10 text-center text-xs text-slate-500">No announcements yet. Official updates will appear here.</p> : announcements.map((item) => <article key={item.id} className="flex items-start gap-3 p-4 sm:px-6"><div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-amber-200/25 bg-[#24283a] text-sm font-black text-amber-100">{item.admin_avatar_url ? <img src={item.admin_avatar_url} alt={`${item.admin_username || "Admin"}'s profile`} className="h-full w-full object-cover" /> : (item.admin_display_name || item.admin_username || "A").charAt(0).toUpperCase()}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="text-xs font-black text-amber-100">{item.admin_display_name || item.admin_username || "Anizoni Admin"}</p><span className="rounded-md bg-amber-300/10 px-1.5 py-0.5 text-[8px] font-black text-amber-200">ADMIN</span><time className="text-[9px] text-slate-600">{new Date(item.created_at).toLocaleString()}</time></div><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-200">{item.message}</p></div></article>)}</div>
             </section>
 
             <section className="overflow-hidden rounded-3xl border border-emerald-300/15 bg-[#0e1720] shadow-[0_16px_50px_rgba(0,0,0,.28)]">
-              <div className="border-b border-white/[.07] px-4 py-4 sm:px-6"><p className="text-[9px] font-black tracking-[.35em] text-emerald-200/55">COMMUNITY VOICE</p><h2 className="mt-1 text-xl font-black text-white">People's Suggestions</h2><p className="mt-1 text-xs text-slate-400">Share ideas for anime themes and Anime Zone improvements.</p></div>
+              <div className="border-b border-white/[.07] px-4 py-4 sm:px-6"><p className="text-[9px] font-black tracking-[.35em] text-emerald-200/55">COMMUNITY VOICE</p><h2 className="mt-1 text-xl font-black text-white">People's Suggestions</h2><p className="mt-1 text-xs text-slate-400">Share ideas for anime themes and Anizoni improvements.</p></div>
               <form onSubmit={(event) => { event.preventDefault(); void postSuggestion(); }} className="border-b border-white/[.07] p-4 sm:p-5"><textarea value={suggestionText} onChange={(event) => setSuggestionText(event.target.value)} maxLength={300} rows={2} placeholder="Suggest an anime, event or feature…" className="w-full resize-y rounded-xl border border-emerald-200/15 bg-black/25 px-3 py-3 text-sm text-white outline-none placeholder:text-slate-600 focus:border-emerald-200/40"/><div className="mt-2 flex items-center justify-between gap-3"><p className="text-[9px] text-slate-600">{suggestionText.length}/300</p><button type="submit" disabled={!suggestionText.trim() || postingSuggestion} className="rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-black text-[#04130c] disabled:opacity-50">{postingSuggestion ? "Posting…" : "Post suggestion"}</button></div>{suggestionError && <p role="alert" className="mt-2 text-xs text-rose-300">{suggestionError}</p>}</form>
               {suggestionsLoading && suggestions.length === 0 ? <p className="px-5 py-8 text-center text-xs text-slate-500">Loading community suggestions…</p> : suggestions.length === 0 ? <p className="px-5 py-8 text-center text-xs text-slate-500">No suggestions yet. Be the first to share one.</p> : <div className="divide-y divide-white/[.06]">{suggestions.map((item) => <article key={item.id} className="flex items-start gap-3 p-4 sm:px-6"><div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/10 bg-[#24283a] text-xs font-black text-white">{item.avatar_url ? <img src={item.avatar_url} alt={`${item.username}'s profile`} className="h-full w-full object-cover" /> : item.username.charAt(0).toUpperCase()}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="text-xs font-black text-white">@{item.username}</p><time className="text-[9px] text-slate-600">{new Date(item.created_at).toLocaleString()}</time>{isAdmin && <button type="button" onClick={() => void deleteSuggestion(item.id)} disabled={deletingSuggestionId === item.id} className="ml-auto text-[9px] font-black text-rose-300">{deletingSuggestionId === item.id ? "Deleting…" : "Delete"}</button>}</div><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-200">{item.content}</p><div className="mt-3 flex items-center gap-2"><button type="button" onClick={() => void voteOnSuggestion(item.id, 1)} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-black ${item.myVote === 1 ? "bg-emerald-400/20 text-emerald-200" : "bg-white/[.06] text-slate-400 hover:text-emerald-200"}`}>▲ {item.likes}</button><button type="button" onClick={() => void voteOnSuggestion(item.id, -1)} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-black ${item.myVote === -1 ? "bg-rose-400/20 text-rose-200" : "bg-white/[.06] text-slate-400 hover:text-rose-200"}`}>▼ {item.dislikes}</button></div></div></article>)}</div>}
             </section>
             </>}
           </section>
         ) : tab === "chat" ? (
-          <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 mx-auto flex min-h-0 w-full max-w-[1600px] flex-col overflow-hidden bg-[#0b101c] md:static md:mb-6 md:h-[calc(100dvh-90px)] md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
+          <section className={`fixed inset-0 z-[140] mx-auto flex min-h-0 w-full max-w-[1800px] flex-col overflow-hidden bg-[#05070d] ${activeWatchRoom ? "" : "bottom-[76px]"} md:static md:mb-6 md:h-[calc(100dvh-90px)] md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl`}>
             {!selectedChatFriend && <header className="flex shrink-0 items-center justify-between gap-4 border-b border-[#303449] bg-[#171a27] px-4 py-4 sm:px-6 md:rounded-t-3xl">
-              <div className="min-w-0"><h1 className="text-2xl font-black text-white sm:text-3xl">Anime Zone</h1><p className="text-sm text-[#a5abc2]">Friends & private messages</p></div>
+              <div className="min-w-0"><h1 className="text-2xl font-black text-white sm:text-3xl">Anizoni</h1><p className="text-sm text-[#a5abc2]">Friends & private messages</p></div>
               <div className="flex items-center gap-2">
                 <button type="button" onClick={() => setFriendRequestsOpen(true)} aria-label="Friend requests" title="Friend requests" className="relative flex h-11 w-11 items-center justify-center rounded-2xl border border-[#414760] bg-[#252a3d] text-xl text-white transition hover:border-violet-400">👤{incomingRequests.length > 0 && <span className="absolute -right-1.5 -top-1.5 min-w-5 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-black text-white">{incomingRequests.length > 99 ? "99+" : incomingRequests.length}</span>}</button>
                 <button type="button" onClick={() => { setFriendSearchOpen(true); setFriendSearchTerm(""); setFriendSearchResults([]); setFriendError(""); }} aria-label="Search people" title="Search people" className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[#414760] bg-[#252a3d] text-2xl text-white transition hover:border-violet-400">⌕</button>
@@ -3579,7 +3590,7 @@ if (insertedMessage?.id) {
               <aside className={`${selectedChatFriendId ? "hidden lg:flex" : "flex"} min-h-0 flex-col overflow-hidden rounded-[1.6rem] border border-[#34384d] bg-[#171a27] shadow-lg`}>
                 <div className="flex shrink-0 items-center justify-between border-b border-[#303449] px-5 py-5"><div><h2 className="text-xl font-black text-white">People</h2><p className="mt-1 text-xs text-[#929bb8]">{friends.length} friends</p></div><div className="flex items-center gap-2"><button type="button" onClick={() => setThemeMenuOpen((open) => !open)} aria-label="Choose theme" title="Choose theme" className="rounded-xl border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm text-white">🎨</button><button type="button" onClick={() => { void loadFriendData(); void loadUnreadMessages(); }} disabled={friendsLoading} aria-label="Refresh friends" className="rounded-xl border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm font-bold text-[#c5b9ff]">{friendsLoading ? "…" : "↻"}</button></div></div>
                 <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-3">
-                  {friendsLoading && friends.length === 0 ? <p className="p-5 text-sm text-[#858da8]">Loading friends…</p> : friends.length === 0 ? <div className="p-7 text-center"><p className="text-3xl">👥</p><p className="mt-3 font-bold text-white">No friends yet</p><p className="mt-2 text-sm leading-6 text-[#858da8]">Find people in Anime Zone to start chatting.</p><button type="button" onClick={() => setFriendSearchOpen(true)} className="mt-4 rounded-xl bg-[#8055d6] px-4 py-2 text-sm font-bold text-white">Find friends</button></div> : friends.map((friend) => {
+                  {friendsLoading && friends.length === 0 ? <p className="p-5 text-sm text-[#858da8]">Loading friends…</p> : friends.length === 0 ? <div className="p-7 text-center"><p className="text-3xl">👥</p><p className="mt-3 font-bold text-white">No friends yet</p><p className="mt-2 text-sm leading-6 text-[#858da8]">Find people in Anizoni to start chatting.</p><button type="button" onClick={() => setFriendSearchOpen(true)} className="mt-4 rounded-xl bg-[#8055d6] px-4 py-2 text-sm font-bold text-white">Find friends</button></div> : friends.map((friend) => {
                     const unread = unreadByFriend[friend.user_id] || friend.unread_count || 0;
                     const online = Boolean(friend.last_seen_at && Date.now() - new Date(friend.last_seen_at).getTime() < 90_000);
                     return <button type="button" key={friend.user_id} onClick={() => openDirectMessage(friend.user_id)} className={`flex w-full items-center gap-3 rounded-2xl p-3 text-left transition hover:bg-[#252a3d] ${selectedChatFriendId === friend.user_id ? "bg-[#292b46] ring-1 ring-violet-400/30" : ""}`}>
@@ -3628,12 +3639,12 @@ if (insertedMessage?.id) {
             <header className="flex shrink-0 items-center gap-2.5 border-b border-[#29354b] bg-[#111a2a] px-3 py-3 sm:gap-3 sm:px-5 md:rounded-t-3xl">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-300/20 bg-sky-400/10 text-xl text-sky-200">🌐</div>
               <div className="min-w-0 flex-1">
-                <p className="text-[9px] font-black tracking-[.28em] text-sky-300/70">ANIME ZONE</p>
+                <p className="text-[9px] font-black tracking-[.28em] text-sky-300/70">ANIZONI</p>
                 <h1 className="truncate text-base font-black tracking-wide text-white sm:text-lg">GLOBAL</h1>
                 <p className="truncate text-[10px] text-[#9baac3]">Community chat · {onlineNow > 0 ? `${onlineNow} online` : "Live conversation"}</p>
               </div>
               <span className="hidden shrink-0 items-center gap-1.5 rounded-full border border-emerald-400/20 bg-emerald-500/10 px-2.5 py-1.5 text-[9px] font-black tracking-wider text-emerald-300 sm:inline-flex"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />LIVE</span>
-              <button type="button" onClick={() => { setDisplayName(profile?.display_name || username); setBio(profile?.bio || ""); setProfileError(""); setProfileMenuOpen(true); setEditingProfile(false); }} aria-label="Open your profile" className="relative h-9 w-9 shrink-0 overflow-visible rounded-full border-2 border-[#647a9c] bg-[#202b40]"><span className="block h-full w-full overflow-hidden rounded-full">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />}</span>{isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-1 -top-2 flex h-4 w-4 items-center justify-center rounded-full border border-amber-200 bg-[#392b08] text-[9px] text-amber-200 shadow-[0_0_12px_3px_rgba(251,191,36,.55)]">♛</span>}</button>
+              <button type="button" onClick={() => { setDisplayName(profile?.display_name || username); setBio(profile?.bio || ""); setProfileError(""); setProfileMenuOpen(true); setEditingProfile(false); }} aria-label="Open your profile" className="relative h-9 w-9 shrink-0 overflow-visible rounded-full border-2 border-[#647a9c] bg-[#202b40]"><span className="block h-full w-full overflow-hidden rounded-full">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/anizoni-logo.webp" alt="Anizoni" className="h-full w-full bg-white object-contain p-1" />}</span>{isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-1 -top-2 flex h-4 w-4 items-center justify-center rounded-full border border-amber-200 bg-[#392b08] text-[9px] text-amber-200 shadow-[0_0_12px_3px_rgba(251,191,36,.55)]">♛</span>}</button>
               <span className="inline-flex shrink-0 rounded-lg border border-[#34445e] bg-[#1b2940] px-1.5 py-2 font-mono text-[9px] font-bold tabular-nums text-sky-100 sm:px-2 sm:text-[10px]" aria-label="South Africa local time">{localClock || "--:--:--"}</span>
               <button type="button" onClick={() => setThemeMenuOpen((open) => !open)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#34445e] bg-[#1b2940] text-sm text-white" aria-label="Choose theme">🎨</button>
               {unreadMentionCount > 0 && <button type="button" onClick={() => void markMentionNotificationsRead()} aria-label={`${unreadMentionCount} unread mentions`} className="rounded-xl bg-rose-500 px-2.5 py-2 text-[10px] font-black text-white">🔔 {unreadMentionCount}</button>}
@@ -3667,42 +3678,40 @@ if (insertedMessage?.id) {
             </div>
           </section>
         ) : tab === "watch" ? (
-          <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 mx-auto flex min-h-0 w-full max-w-[1600px] flex-col overflow-hidden bg-[#0b101c] md:static md:mb-6 md:h-[calc(100dvh-90px)] md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
+          <section className={`fixed inset-0 z-[140] mx-auto flex min-h-0 w-full max-w-[1800px] flex-col overflow-hidden bg-[#05070d] ${activeWatchRoom ? "" : "bottom-[76px]"} md:static md:mb-6 md:h-[calc(100dvh-90px)] md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl`}>
             {activeWatchRoom ? (
-              <>
-                <header className="mx-auto flex w-full max-w-[1500px] shrink-0 items-center gap-3 border-b border-[#303449] bg-[#111827] px-3 py-3 sm:px-5">
-                  <button type="button" onClick={() => void leaveWatchRoom()} disabled={watchRoomBusy} aria-label="Return to Watch" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#414760] bg-[#22263a] text-xl text-white hover:bg-[#30364c]">←</button>
-                  <div className="min-w-0 flex-1"><h1 className="truncate text-sm font-black text-white sm:text-base">{activeWatchRoom.name}</h1><p className="truncate text-[10px] text-[#a2a8c0]">ROOM {activeWatchRoom.room_code} · {watchRoomMembers.length} inside</p></div>
-                  <button type="button" onClick={() => { void navigator.clipboard?.writeText(`${window.location.origin}${window.location.pathname}?watchRoom=${activeWatchRoom.id}`); setWatchRoomNotice("Invite link copied."); }} className="rounded-xl border border-[#414760] bg-[#22263a] px-3 py-2 text-xs font-bold text-[#c8bcff]">Copy invite</button>
+              <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#05070d] text-white">
+                <header className="z-20 flex shrink-0 items-center gap-2 border-b border-white/10 bg-[#0b0e18]/95 px-3 py-2 sm:px-5">
+                  <button type="button" onClick={() => void leaveWatchRoom()} disabled={watchRoomBusy} aria-label="Exit to Watch" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-xl text-white hover:bg-white/20">←</button>
+                  <div className="min-w-0 flex-1"><h1 className="truncate text-xs font-black sm:text-sm">{activeWatchRoom.name}</h1><p className="text-[9px] text-white/50">ROOM {activeWatchRoom.room_code} · {watchRoomMembers.length} watching</p></div>
+                  <button type="button" onClick={() => { void navigator.clipboard?.writeText(`${window.location.origin}${window.location.pathname}?watchRoom=${activeWatchRoom.id}`); setWatchRoomNotice("Invite link copied."); }} className="rounded-full bg-white/10 px-3 py-2 text-[10px] font-bold text-white/90 hover:bg-white/20">Invite</button>
+                  <button type="button" onClick={() => setWatchChatOpen((open) => !open)} aria-label={watchChatOpen ? "Close chat panel" : "Open chat panel"} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-violet-600 text-lg font-black text-white shadow-lg shadow-violet-950/40">{watchChatOpen ? "》" : "《"}</button>
                 </header>
-                {watchRoomError && <p role="alert" className="shrink-0 border-b border-rose-400/20 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">{watchRoomError}</p>}
-                {watchRoomNotice && <p className="shrink-0 border-b border-emerald-400/20 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-200">{watchRoomNotice}</p>}
-                <div className="mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col overflow-hidden lg:grid lg:grid-cols-2 lg:grid-rows-1">
-                  <section className="flex w-full shrink-0 flex-col border-b border-[#303449] bg-black lg:min-h-0 lg:min-w-0 lg:shrink lg:border-b-0 lg:border-r">
-                    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#303449] bg-[#171a27] px-3 py-2"><h2 className="text-xs font-black text-white">📺 STREAM</h2><span className="text-[10px] font-bold text-emerald-300">ROOM LIVE</span></div>
-                    <div className="relative aspect-video w-full shrink-0 overflow-hidden bg-black lg:aspect-auto lg:min-h-0 lg:flex-1">
-                      <WatchRoomPlayer client={supabase} room={activeWatchRoom} getEmbed={getWatchEmbed} />
-                    </div>
-                    <div className="shrink-0 border-t border-[#303449] bg-[#111827] px-3 py-2 sm:p-4">
-                      {activeWatchRoom.created_by === profile?.user_id ? <>
-                        <label htmlFor="watch-room-video" className="mb-1 block text-[9px] font-black uppercase tracking-wider text-[#aeb7d5]">Host · Stream URL</label>
-                        <div className="flex min-w-0 flex-row gap-2"><input id="watch-room-video" value={watchRoomVideoDraft} onChange={(event) => setWatchRoomVideoDraft(event.target.value)} placeholder="Paste a YouTube or supported video link" className="min-h-10 min-w-0 flex-1 rounded-xl border border-[#414760] bg-[#22263a] px-3 py-2 text-xs text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="button" onClick={() => void saveWatchRoomVideo()} disabled={watchRoomVideoSaving} className="min-h-10 shrink-0 rounded-xl bg-[#8055d6] px-4 py-2 text-xs font-black text-white disabled:opacity-50">{watchRoomVideoSaving ? "Loading…" : "Load stream"}</button></div>
-                        {watchRoomVideoError && <p role="alert" className="mt-2 text-[10px] text-rose-300">{watchRoomVideoError}</p>}
-                        <p className="mt-1.5 text-[9px] leading-4 text-[#737c9a]">YouTube and supported direct video links. Some platforms block external playback.</p>
-                      </> : <div className="flex items-center gap-2 text-[10px] text-[#929ab8]"><span className="text-base">🔒</span><span>The room host controls the stream link.</span></div>}
-                    </div>
-                  </section>
-                  <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#10121b] lg:flex-initial">
-                    <header className="flex shrink-0 items-center justify-between border-b border-[#303449] bg-[#171a27] px-3 py-2.5"><div><h2 className="text-sm font-black text-white">💬 Room Chat</h2><p className="text-[10px] text-[#929ab8]">{watchRoomMembers.length} watching together</p></div><button type="button" onClick={() => void loadWatchRoomMessages(activeWatchRoom.id)} className="rounded-lg px-3 py-2 text-xs font-bold text-[#b9a8ff]">↻</button></header>
-                    <div ref={watchRoomScrollRef} className="az-watch-scroll min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-3 sm:px-5">
-                      {watchRoomMessagesLoading && watchRoomMessages.length === 0 ? <p className="py-4 text-center text-xs text-[#929ab8]">Loading room chat…</p> : watchRoomMessages.length === 0 ? <p className="py-4 text-center text-xs text-[#929ab8]">Say hi — you're the first in chat.</p> : watchRoomMessages.map((message) => <div key={message.id} className="flex items-start gap-2.5"><div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#30364c] text-xs font-black text-white">{message.avatar_url ? <img src={message.avatar_url} alt="" className="h-full w-full object-cover"/> : message.display_name.charAt(0).toUpperCase()}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-baseline gap-x-2"><span className="text-xs font-bold text-[#c7baff]">{message.display_name}</span><time className="text-[9px] text-[#737c9a]">{new Date(message.created_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</time>{activeWatchRoom.created_by === profile?.user_id && message.user_id !== profile?.user_id && <span className="ml-auto flex gap-2"><button type="button" onClick={() => void moderateWatchRoomMember(message.user_id,"kick")} className="text-[9px] font-bold text-amber-300">Kick</button><button type="button" onClick={() => void moderateWatchRoomMember(message.user_id,"ban")} className="text-[9px] font-bold text-rose-300">Ban</button></span>}</div>{getStickerUrl(message.content) ? <img src={getStickerUrl(message.content) || ""} alt="Sticker" className="mt-1 max-h-40 max-w-full rounded-xl object-contain"/> : <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-white">{message.content}</p>}</div></div>)}
-                    </div>
-                    <div className="shrink-0 border-t border-[#303449] bg-[#171a27] px-3 py-2"><div className="mb-2 max-h-24 overflow-y-auto"><WatchVoicePanel roomId={activeWatchRoom.id} members={watchRoomMembers} hostId={activeWatchRoom.created_by} currentUserId={profile?.user_id || ""} onModerate={(userId, action) => void moderateWatchRoomMember(userId, action)} /></div>
-                      <form onSubmit={sendWatchRoomMessage} className="flex items-end gap-2"><button type="button" title="Open sticker picker" onClick={() => setStickerPickerTarget((target) => target === "watch" ? null : "watch")} className="h-11 shrink-0 rounded-xl border border-[#414760] bg-[#22263a] px-3 text-xl text-white">☻</button><textarea value={watchRoomDraft} onChange={(event) => setWatchRoomDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (watchRoomDraft.trim() && !watchRoomSending) event.currentTarget.form?.requestSubmit(); } }} maxLength={1000} rows={1} placeholder="Message this room…" className="max-h-24 min-h-11 min-w-0 flex-1 resize-none rounded-xl border border-[#414760] bg-[#22263a] px-3 py-2.5 text-sm text-white outline-none placeholder:text-[#8c94b0] focus:border-[#9d8cf0]"/><button type="submit" disabled={!watchRoomDraft.trim() || watchRoomSending} className="h-11 shrink-0 rounded-xl bg-[#8055d6] px-4 text-xs font-black text-white disabled:opacity-50">{watchRoomSending ? "…" : "Send"}</button></form>
-                    </div>
-                  </section>
+                {watchRoomError && <p role="alert" className="z-20 shrink-0 bg-rose-500/15 px-3 py-1.5 text-[10px] text-rose-200">{watchRoomError}</p>}
+                {watchRoomNotice && <p role="status" className="z-20 shrink-0 bg-emerald-500/10 px-3 py-1.5 text-[10px] text-emerald-200">{watchRoomNotice}</p>}
+                <div className="z-20 shrink-0 border-b border-white/10 bg-[#0b0e18]/95 px-3 py-2 sm:px-5">
+                  <div className="mb-1 flex items-center justify-between"><span className="text-[9px] font-black uppercase tracking-[.18em] text-white/45">In this room</span><span className="text-[9px] text-white/40">Microphones start muted</span></div>
+                  <WatchVoicePanel roomId={activeWatchRoom.id} members={watchRoomMembers} hostId={activeWatchRoom.created_by} currentUserId={profile?.user_id || ""} onModerate={(userId, action) => void moderateWatchRoomMember(userId, action)} />
                 </div>
-              </>
+                <main className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
+                  <div className="h-full w-full max-h-full max-w-full">
+                    <WatchRoomPlayer client={supabase} room={activeWatchRoom} getEmbed={getWatchEmbed} isHost={activeWatchRoom.created_by === profile?.user_id} />
+                  </div>
+                  <aside className={`absolute inset-y-0 right-0 z-30 flex w-[min(92vw,390px)] flex-col border-l border-white/10 bg-[#101421]/[.98] shadow-2xl backdrop-blur-xl transition-transform duration-300 ${watchChatOpen ? "translate-x-0" : "translate-x-full pointer-events-none"}`} aria-hidden={!watchChatOpen}>
+                    <header className="flex shrink-0 items-center justify-between border-b border-white/10 px-3 py-3">
+                      <div><h2 className="text-sm font-black">Room chat</h2><p className="text-[9px] text-white/45">{watchRoomMembers.length} people watching</p></div>
+                      <button type="button" onClick={() => setWatchChatOpen(false)} aria-label="Close chat" className="rounded-full bg-white/10 px-3 py-2 text-sm font-black">》</button>
+                    </header>
+                    {activeWatchRoom.created_by === profile?.user_id && <div className="shrink-0 border-b border-white/10 bg-[#171c2b] p-3"><label htmlFor="watch-room-video" className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-violet-200">Host · Change video</label><div className="flex min-w-0 gap-2"><input id="watch-room-video" value={watchRoomVideoDraft} onChange={(event) => setWatchRoomVideoDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void saveWatchRoomVideo(); }} placeholder="Paste video URL…" className="min-h-10 min-w-0 flex-1 rounded-lg border border-white/10 bg-black/35 px-3 text-xs text-white outline-none placeholder:text-white/35 focus:border-violet-400"/><button type="button" onClick={() => void saveWatchRoomVideo()} disabled={watchRoomVideoSaving} className="shrink-0 rounded-lg bg-violet-600 px-3 text-[10px] font-black text-white disabled:opacity-50">{watchRoomVideoSaving ? "…" : "Load"}</button></div>{watchRoomVideoError && <p role="alert" className="mt-1 text-[10px] text-rose-300">{watchRoomVideoError}</p>}</div>}
+                    <div ref={watchRoomScrollRef} className="az-watch-scroll min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-3">
+                      {watchRoomMessagesLoading && watchRoomMessages.length === 0 ? <p className="py-4 text-center text-xs text-white/45">Loading chat…</p> : watchRoomMessages.length === 0 ? <p className="py-4 text-center text-xs text-white/45">Say hi — you're first here.</p> : watchRoomMessages.map((message) => <div key={message.id} className="flex items-start gap-2"><div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#30364c] text-xs font-black">{message.avatar_url ? <img src={message.avatar_url} alt="" className="h-full w-full object-cover"/> : message.display_name.charAt(0).toUpperCase()}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-baseline gap-x-2"><span className="text-[11px] font-bold text-violet-200">{message.display_name}</span><time className="text-[9px] text-white/35">{new Date(message.created_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</time></div>{getStickerUrl(message.content) ? <img src={getStickerUrl(message.content) || ""} alt="Sticker" className="mt-1 max-h-40 max-w-full rounded-xl object-contain"/> : <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-white/90">{message.content}</p>}</div></div>)}
+                    </div>
+                    <div className="relative shrink-0 border-t border-white/10 bg-[#151a28] p-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+                      <form onSubmit={sendWatchRoomMessage} className="flex items-end gap-2"><button type="button" title="Open GIF and sticker picker" onClick={() => setStickerPickerTarget((target) => target === "watch" ? null : "watch")} className="h-10 shrink-0 rounded-xl bg-white/10 px-3 text-lg">☻</button><textarea value={watchRoomDraft} onChange={(event) => setWatchRoomDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (watchRoomDraft.trim() && !watchRoomSending) event.currentTarget.form?.requestSubmit(); } }} maxLength={1000} rows={1} placeholder="Message the room…" className="max-h-24 min-h-10 min-w-0 flex-1 resize-none rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-xs text-white outline-none placeholder:text-white/35 focus:border-violet-400"/><button type="submit" disabled={!watchRoomDraft.trim() || watchRoomSending} className="h-10 shrink-0 rounded-xl bg-violet-600 px-4 text-[10px] font-black disabled:opacity-50">{watchRoomSending ? "…" : "Send"}</button></form>
+                    </div>
+                  </aside>
+                </main>
+              </div>
             ) : (
               <>
                 <header className="flex shrink-0 items-center gap-3 border-b border-[#303449] bg-[#171a27] px-4 py-3 sm:px-6 sm:py-4"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#29243d] text-xl">📺</div><div className="min-w-0 flex-1"><h1 className="font-black tracking-wide text-white">LIVE STREAMING <span className="text-[#a78bfa]">/</span> WATCH STREAMS</h1><p className="text-[10px] text-[#a2a8c0] sm:text-xs">Create your room code or join a friend with their code or invite link.</p></div><button type="button" onClick={() => setThemeMenuOpen((open) => !open)} aria-label="Choose theme" className="rounded-xl border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm text-white">🎨</button><button type="button" onClick={() => void loadWatchRooms()} aria-label="Refresh rooms" className="rounded-xl px-3 py-2 text-sm font-bold text-[#b9a8ff]">↻</button><button type="button" onClick={() => setWatchRoomModalOpen(true)} aria-label="Create watch room" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-violet-300/30 bg-violet-500/20 text-2xl text-white shadow-lg shadow-violet-950/30">📺</button></header>
@@ -3744,14 +3753,14 @@ if (insertedMessage?.id) {
         <p className="mt-2 text-[10px] leading-4 text-[#929ab8]">Only your own display changes.</p>
       </div>}
 
-      {tab === "leaderboard" && (isPreLaunch ? <div className="mx-auto flex min-h-[55dvh] max-w-3xl flex-col items-center justify-center px-5 text-center"><p className="text-[10px] font-black tracking-[.4em] text-sky-300/60">ANIME ZONE RANKINGS</p><h2 className="mt-4 text-3xl font-black text-white sm:text-5xl">The rankings awaken at midnight</h2><p className="mt-3 text-sm text-slate-400">Your place in the new era will be revealed when Update 2 begins.</p><div className="mt-7 rounded-2xl border border-sky-300/20 bg-[#0b1424] px-6 py-4"><p className="text-3xl font-black tabular-nums text-sky-100">{String(rolloutHours).padStart(2,"0")}:{String(rolloutMinutes).padStart(2,"0")}:{String(rolloutSeconds).padStart(2,"0")}</p><p className="mt-1 text-[9px] font-black tracking-[.25em] text-sky-300/50">UNTIL MIDNIGHT SAST</p></div></div> : profile?.user_id ? <LeaderboardComingSoon client={supabase} userId={profile.user_id} /> : null)}
+      {tab === "leaderboard" && (isPreLaunch ? <div className="mx-auto flex min-h-[55dvh] max-w-3xl flex-col items-center justify-center px-5 text-center"><p className="text-[10px] font-black tracking-[.4em] text-sky-300/60">ANIZONI RANKINGS</p><h2 className="mt-4 text-3xl font-black text-white sm:text-5xl">The rankings awaken at midnight</h2><p className="mt-3 text-sm text-slate-400">Your place in the new era will be revealed when Update 2 begins.</p><div className="mt-7 rounded-2xl border border-sky-300/20 bg-[#0b1424] px-6 py-4"><p className="text-3xl font-black tabular-nums text-sky-100">{String(rolloutHours).padStart(2,"0")}:{String(rolloutMinutes).padStart(2,"0")}:{String(rolloutSeconds).padStart(2,"0")}</p><p className="mt-1 text-[9px] font-black tracking-[.25em] text-sky-300/50">UNTIL MIDNIGHT SAST</p></div></div> : profile?.user_id ? <LeaderboardComingSoon client={supabase} userId={profile.user_id} /> : null)}
 
       {activePeopleOpen && (
         <div className="fixed inset-0 z-[105] flex items-center justify-center bg-black/80 px-4 py-6 backdrop-blur-sm" onClick={() => setActivePeopleOpen(false)}>
           <section role="dialog" aria-modal="true" aria-labelledby="active-people-title" className="max-h-[82dvh] w-full max-w-md overflow-hidden rounded-3xl border border-emerald-300/20 bg-[#101a22] text-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
             <header className="flex items-center justify-between border-b border-white/[.08] px-5 py-4"><div><p className="text-[9px] font-black tracking-[.3em] text-emerald-200/60">LIVE COMMUNITY</p><h2 id="active-people-title" className="mt-1 text-lg font-black">Active People <span className="text-emerald-300">({activePeople.length})</span></h2></div><button type="button" onClick={() => setActivePeopleOpen(false)} className="rounded-lg px-3 py-2 text-slate-400 hover:bg-white/10">✕</button></header>
             <div className="max-h-[65dvh] overflow-y-auto p-3">{activePeopleLoading ? <p className="py-12 text-center text-xs text-slate-400">Checking who's online…</p> : activePeople.length === 0 ? <p className="py-12 text-center text-xs text-slate-400">No members have been active in the last two minutes.</p> : <div className="space-y-1">{activePeople.map((person) => <div key={person.user_id} className="flex items-center gap-3 rounded-xl px-3 py-2.5"><div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-emerald-300/20 bg-[#253341] text-xs font-black">{person.avatar_url ? <img src={person.avatar_url} alt={`${person.username}'s avatar`} className="h-full w-full object-cover" /> : (person.display_name || person.username).charAt(0).toUpperCase()}<span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-[#101a22] bg-emerald-400" /></div><div className="min-w-0 flex-1"><p className="truncate text-xs font-black">{person.display_name || person.username}</p><p className="truncate text-[10px] text-slate-500">@{person.username}</p></div><span className="text-[9px] font-black text-emerald-300">ONLINE</span></div>)}</div>}</div>
-            <footer className="border-t border-white/[.08] p-3"><button type="button" onClick={() => void loadActivePeople()} disabled={activePeopleLoading} className="w-full rounded-xl border border-emerald-300/20 bg-emerald-300/[.08] px-4 py-2.5 text-xs font-black text-emerald-100 disabled:opacity-50">{activePeopleLoading ? "Refreshing…" : "↻ Refresh active members"}</button><p className="mt-2 text-center text-[9px] text-slate-600">Active means seen in Anime Zone within the last 2 minutes.</p></footer>
+            <footer className="border-t border-white/[.08] p-3"><button type="button" onClick={() => void loadActivePeople()} disabled={activePeopleLoading} className="w-full rounded-xl border border-emerald-300/20 bg-emerald-300/[.08] px-4 py-2.5 text-xs font-black text-emerald-100 disabled:opacity-50">{activePeopleLoading ? "Refreshing…" : "↻ Refresh active members"}</button><p className="mt-2 text-center text-[9px] text-slate-600">Active means seen in Anizoni within the last 2 minutes.</p></footer>
           </section>
         </div>
       )}
@@ -3785,7 +3794,7 @@ if (insertedMessage?.id) {
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 px-4 py-6 backdrop-blur-sm" onClick={() => setFriendRequestsOpen(false)}>
           <section role="dialog" aria-modal="true" aria-labelledby="friend-requests-title" className="max-h-[82dvh] w-full max-w-md overflow-hidden rounded-3xl border border-[#414760] bg-[#171a27] text-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
             <header className="flex items-center justify-between border-b border-[#303449] px-5 py-4"><div><h2 id="friend-requests-title" className="text-xl font-black">Friend requests</h2><p className="mt-1 text-xs text-[#929bb8]">{incomingRequests.length} pending</p></div><button type="button" onClick={() => setFriendRequestsOpen(false)} aria-label="Close friend requests" className="rounded-xl bg-[#252a3d] px-3 py-2 text-white">✕</button></header>
-            <div className="max-h-[65dvh] space-y-2 overflow-y-auto p-3">{incomingRequests.length === 0 ? <p className="px-5 py-10 text-center text-sm text-[#929bb8]">No pending friend requests.</p> : incomingRequests.map((request) => <div key={request.id} className="flex items-center gap-3 rounded-2xl border border-[#34394f] bg-[#202437] p-3"><span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#30364c] text-lg font-black text-[#c5b9ff]">{request.requester?.avatar_url ? <img src={request.requester.avatar_url} alt="" className="h-full w-full object-cover" /> : (request.requester?.display_name || request.requester?.username || "?").charAt(0).toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block truncate font-bold">{request.requester?.display_name || request.requester?.username || "Anime Zone member"}</span><span className="block truncate text-xs text-[#929bb8]">@{request.requester?.username || "member"}</span></span><button type="button" onClick={() => void respondToFriendRequest(request.id, "accepted")} disabled={friendActionLoading === request.id} className="rounded-xl bg-emerald-600 px-3 py-2 text-xs font-black text-white disabled:opacity-50">Accept</button><button type="button" onClick={() => void respondToFriendRequest(request.id, "declined")} disabled={friendActionLoading === request.id} className="rounded-xl bg-rose-600/15 px-3 py-2 text-xs font-black text-rose-300 disabled:opacity-50">Decline</button></div>)}</div>
+            <div className="max-h-[65dvh] space-y-2 overflow-y-auto p-3">{incomingRequests.length === 0 ? <p className="px-5 py-10 text-center text-sm text-[#929bb8]">No pending friend requests.</p> : incomingRequests.map((request) => <div key={request.id} className="flex items-center gap-3 rounded-2xl border border-[#34394f] bg-[#202437] p-3"><span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#30364c] text-lg font-black text-[#c5b9ff]">{request.requester?.avatar_url ? <img src={request.requester.avatar_url} alt="" className="h-full w-full object-cover" /> : (request.requester?.display_name || request.requester?.username || "?").charAt(0).toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block truncate font-bold">{request.requester?.display_name || request.requester?.username || "Anizoni member"}</span><span className="block truncate text-xs text-[#929bb8]">@{request.requester?.username || "member"}</span></span><button type="button" onClick={() => void respondToFriendRequest(request.id, "accepted")} disabled={friendActionLoading === request.id} className="rounded-xl bg-emerald-600 px-3 py-2 text-xs font-black text-white disabled:opacity-50">Accept</button><button type="button" onClick={() => void respondToFriendRequest(request.id, "declined")} disabled={friendActionLoading === request.id} className="rounded-xl bg-rose-600/15 px-3 py-2 text-xs font-black text-rose-300 disabled:opacity-50">Decline</button></div>)}</div>
           </section>
         </div>
       )}
@@ -3793,14 +3802,14 @@ if (insertedMessage?.id) {
       {friendSearchOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 px-4 py-6 backdrop-blur-sm" onClick={() => setFriendSearchOpen(false)}>
           <section role="dialog" aria-modal="true" aria-labelledby="friend-search-title" className="max-h-[88vh] w-full max-w-xl overflow-y-auto rounded-[2rem] border border-[#c9c2f5] bg-[#ffffff] p-6 shadow-2xl shadow-purple-950/70" onClick={(event) => event.stopPropagation()}>
-            <div className="flex items-center justify-between gap-3"><div><h2 id="friend-search-title" className="text-2xl font-black">Find Friends</h2><p className="mt-1 text-sm text-[#6e6889]">Search by Anime Zone username.</p></div><button type="button" onClick={() => setFriendSearchOpen(false)} className="rounded-xl bg-[#e4e1ff] px-3 py-2 font-bold text-[#41366f]" aria-label="Close">✕</button></div>
+            <div className="flex items-center justify-between gap-3"><div><h2 id="friend-search-title" className="text-2xl font-black">Find Friends</h2><p className="mt-1 text-sm text-[#6e6889]">Search by Anizoni username.</p></div><button type="button" onClick={() => setFriendSearchOpen(false)} className="rounded-xl bg-[#e4e1ff] px-3 py-2 font-bold text-[#41366f]" aria-label="Close">✕</button></div>
             <div className="mt-6">
               <input value={friendSearchTerm} onChange={(event) => setFriendSearchTerm(event.target.value)} maxLength={20} placeholder="Search username..." autoComplete="off" className="w-full rounded-xl border border-[#c9c2f5] bg-[#f5f4ff] px-4 py-4 text-sm text-[#30284e] placeholder:text-[#85809d] outline-none focus:border-[#c084fc]" />
               <p className="mt-2 text-xs text-[#85809d]">{friendSearchTerm.trim().length < 2 ? "Type at least 2 characters to find people." : friendSearchLoading ? "Searching..." : `${friendSearchResults.length} ${friendSearchResults.length === 1 ? "user" : "users"} found`}</p>
             </div>
             {friendError && <p role="alert" className="mt-4 break-words rounded-xl bg-red-500/10 px-4 py-3 text-sm text-red-200">{friendError}</p>}
             {friendNotice && <p className="mt-4 rounded-xl bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">{friendNotice}</p>}
-            <div className="mt-5 space-y-3">{friendSearchResults.map((person) => <div key={person.user_id} className="flex items-center gap-3 rounded-2xl border border-[#d9d4ff] bg-[#f5f4ff] p-4"><div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#e4e1ff]">{person.avatar_url ? <img src={person.avatar_url} alt="" className="h-full w-full object-cover" /> : <span>👤</span>}</div><div className="min-w-0 flex-1"><p className="truncate font-bold"><AdminName value={person.username} /></p><p className="truncate text-xs text-[#7561c8]">@{person.username}</p><p className="mt-1 line-clamp-2 text-xs text-[#77718f]">{person.bio || "Anime Zone member"}</p></div><button type="button" onClick={() => void sendFriendRequest(person.user_id)} disabled={friendActionLoading === person.user_id} className="shrink-0 rounded-xl bg-[#8b5cf6] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{friendActionLoading === person.user_id ? "Sending..." : "Add Friend"}</button></div>)}
+            <div className="mt-5 space-y-3">{friendSearchResults.map((person) => <div key={person.user_id} className="flex items-center gap-3 rounded-2xl border border-[#d9d4ff] bg-[#f5f4ff] p-4"><div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#e4e1ff]">{person.avatar_url ? <img src={person.avatar_url} alt="" className="h-full w-full object-cover" /> : <span>👤</span>}</div><div className="min-w-0 flex-1"><p className="truncate font-bold"><AdminName value={person.username} /></p><p className="truncate text-xs text-[#7561c8]">@{person.username}</p><p className="mt-1 line-clamp-2 text-xs text-[#77718f]">{person.bio || "Anizoni member"}</p></div><button type="button" onClick={() => void sendFriendRequest(person.user_id)} disabled={friendActionLoading === person.user_id} className="shrink-0 rounded-xl bg-[#8b5cf6] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{friendActionLoading === person.user_id ? "Sending..." : "Add Friend"}</button></div>)}
             {friendSearchResults.length === 0 && !friendSearchLoading && friendSearchTerm.trim().length >= 2 && !friendError && <p className="rounded-xl border border-dashed border-[#c9c2f5] p-6 text-center text-sm text-[#77718f]">No users found. Check the spelling and try again.</p>}</div>
             <p className="mt-5 text-xs leading-5 text-[#85809d]">Guest and registered accounts can appear in search. Guest accounts may lose access if their temporary browser session is cleared.</p>
           </section>
@@ -3834,7 +3843,7 @@ if (insertedMessage?.id) {
                   Your Profile
                 </h2>
                 <p className="mt-1 text-sm text-[#6e6889]">
-                  Manage your Anime Zone identity.
+                  Manage your Anizoni identity.
                 </p>
               </div>
 
@@ -3882,7 +3891,7 @@ if (insertedMessage?.id) {
                           className="h-full w-full object-cover"
                         />
                       ) : (
-                        <img src="/az-logo.png" alt="AZ" className="h-full w-full object-cover" />
+                        <img src="/anizoni-logo.webp" alt="Anizoni" className="h-full w-full bg-white object-contain p-1" />
                       )}
                       {isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-2 -top-3 z-20 flex h-8 w-8 items-center justify-center rounded-full border-2 border-amber-200 bg-gradient-to-br from-[#fbbf24] to-[#92400e] text-lg text-[#241504] shadow-[0_0_22px_7px_rgba(251,191,36,.65)]">♛</span>}
                     </div>
@@ -3899,7 +3908,7 @@ if (insertedMessage?.id) {
                 <div className="mt-5 rounded-2xl border border-amber-300/30 bg-gradient-to-br from-[#171b2b] via-[#20243a] to-[#30233c] p-4 text-white shadow-[0_12px_35px_rgba(15,23,42,.18)]">
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <p className="text-[9px] font-black tracking-[.28em] text-amber-200/80">ANIME ZONE WALLET</p>
+                      <p className="text-[9px] font-black tracking-[.28em] text-amber-200/80">ANIZONI WALLET</p>
                       <p className="mt-1 text-2xl font-black tabular-nums">🪙 {azWalletLoading ? "…" : azBalance.toLocaleString()} <span className="text-xs tracking-wider text-amber-200">AZ</span></p>
                     </div>
                     <span className="rounded-xl border border-amber-200/20 bg-amber-200/10 px-3 py-2 text-[10px] font-black text-amber-100">+20 AZ / DAY</span>
@@ -3911,7 +3920,7 @@ if (insertedMessage?.id) {
                     {azTransactions.length ? <div className="mt-2 space-y-2">{azTransactions.map((item) => <div key={item.id} className="flex items-center justify-between gap-3 text-[10px]"><span className="min-w-0 truncate text-slate-300">{item.description}</span><span className="shrink-0 font-black text-emerald-300">+{Number(item.amount).toLocaleString()} AZ</span></div>)}</div> : <p className="mt-2 text-[10px] text-slate-500">{azWalletLoading ? "Loading wallet activity…" : "Your AZ activity will appear here."}</p>}
                   </div>
                 </div>
-                {isShadowMonarch && <div className="mt-4 overflow-hidden rounded-2xl border border-amber-300/60 bg-gradient-to-r from-[#241804] via-[#78500b] to-[#241804] p-[1px] shadow-[0_0_30px_rgba(251,191,36,.35)]"><div className="rounded-2xl bg-[#07182c]/95 px-4 py-3 text-center"><p className="text-[9px] font-black tracking-[.42em] text-amber-200">ANIME ZONE · SUPREME TITLE</p><p className="mt-1 text-xl font-black tracking-[.12em] text-white drop-shadow-[0_0_12px_rgba(251,191,36,.75)]">♛ SHADOW MONARCH ♛</p><p className="mt-1 text-[9px] font-bold tracking-[.22em] text-amber-200/80">THE HIGHEST AZ RANK</p></div></div>}
+                {isShadowMonarch && <div className="mt-4 overflow-hidden rounded-2xl border border-amber-300/60 bg-gradient-to-r from-[#241804] via-[#78500b] to-[#241804] p-[1px] shadow-[0_0_30px_rgba(251,191,36,.35)]"><div className="rounded-2xl bg-[#07182c]/95 px-4 py-3 text-center"><p className="text-[9px] font-black tracking-[.42em] text-amber-200">ANIZONI · SUPREME TITLE</p><p className="mt-1 text-xl font-black tracking-[.12em] text-white drop-shadow-[0_0_12px_rgba(251,191,36,.75)]">♛ SHADOW MONARCH ♛</p><p className="mt-1 text-[9px] font-bold tracking-[.22em] text-amber-200/80">THE HIGHEST AZ RANK</p></div></div>}
 
                 {editingProfile ? (
                   <>
@@ -4050,7 +4059,7 @@ if (insertedMessage?.id) {
 
                     {isGuestAccount && (
                       <div className="mt-6 rounded-2xl border border-fuchsia-400/30 bg-gradient-to-r from-[#26143c] to-[#13243a] p-5">
-                        <p className="text-base font-black text-white">Save your Anime Zone account</p>
+                        <p className="text-base font-black text-white">Save your Anizoni account</p>
                         <p className="mt-2 text-sm leading-6 text-[#686184]">Create a login with your email and password. Your current username and profile will be kept.</p>
                         <button
                           type="button"
@@ -4091,7 +4100,7 @@ if (insertedMessage?.id) {
                 <div className="min-w-0">
                   <h3 className="font-black text-[#41366f]">🔔 Notifications</h3>
                   <p className="mt-1 text-xs leading-5 text-[#6e6889]">
-                    Receive alerts for messages, mentions and Anime Zone updates.
+                    Receive alerts for messages, mentions and Anizoni updates.
                   </p>
                 </div>
                 <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-black ${notificationEnabled ? "bg-emerald-100 text-emerald-700" : "bg-[#e9e7ff] text-[#6e6889]"}`}>

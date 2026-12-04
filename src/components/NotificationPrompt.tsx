@@ -98,7 +98,7 @@ export default function NotificationPrompt() {
             Want to keep in touch with your friends?
           </h2>
           <p className="mt-2 text-sm leading-6 text-[#6e6889]">
-            Get notified about messages, mentions and important Anime Zone
+            Get notified about messages, mentions and important Anizoni
             updates, even when you&apos;re away.
           </p>
         </div>
