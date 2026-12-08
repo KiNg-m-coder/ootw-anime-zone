@@ -36,6 +36,13 @@ type Profile = {
   last_seen_at: string | null;
 };
 
+type ChristmasTreeMember = {
+  user_id: string;
+  joined_at: string;
+  display_name: string;
+  avatar_url: string | null;
+};
+
 type FriendSearchResult = {
   user_id: string;
   username: string;
@@ -819,6 +826,10 @@ export default function Home() {
   // Profile state
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
+  const [christmasTreeMembers, setChristmasTreeMembers] = useState<ChristmasTreeMember[]>([]);
+  const [christmasTreeLoading, setChristmasTreeLoading] = useState(false);
+  const [christmasTreeJoining, setChristmasTreeJoining] = useState(false);
+  const [christmasTreeError, setChristmasTreeError] = useState("");
   const [editingProfile, setEditingProfile] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [uploadingImage, setUploadingImage] = useState<ImageType | null>(null);
@@ -1172,6 +1183,65 @@ export default function Home() {
     } catch (err) {
       // Sending the message must still succeed if the reward service is unavailable.
       console.warn("AZ message reward could not be recorded:", err);
+    }
+  }
+
+  async function loadChristmasTreeMembers() {
+    setChristmasTreeLoading(true);
+    setChristmasTreeError("");
+    try {
+      const { data: memberRows, error: memberError } = await supabase
+        .from("anizoni_christmas_tree_members")
+        .select("user_id, joined_at")
+        .order("joined_at", { ascending: true });
+      if (memberError) throw memberError;
+      const rows = (memberRows || []) as { user_id: string; joined_at: string }[];
+      if (rows.length === 0) {
+        setChristmasTreeMembers([]);
+        return;
+      }
+      const { data: profiles, error: profilesError } = await supabase
+        .from("anime_profiles")
+        .select("user_id, display_name, avatar_url")
+        .in("user_id", rows.map((row) => row.user_id));
+      if (profilesError) throw profilesError;
+      const profileRows = (profiles || []) as { user_id: string; display_name: string | null; avatar_url: string | null }[];
+      const profileById = new Map<string, { user_id: string; display_name: string | null; avatar_url: string | null }>(profileRows.map((item) => [item.user_id, item]));
+      setChristmasTreeMembers(rows.map((row) => {
+        const memberProfile = profileById.get(row.user_id);
+        return {
+          user_id: row.user_id,
+          joined_at: row.joined_at,
+          display_name: memberProfile?.display_name || "Anizoni member",
+          avatar_url: memberProfile?.avatar_url || null,
+        };
+      }));
+    } catch (err) {
+      console.error("Christmas tree loading error:", err);
+      setChristmasTreeError(err instanceof Error ? err.message : "Could not load the Christmas tree.");
+    } finally {
+      setChristmasTreeLoading(false);
+    }
+  }
+
+  async function joinChristmasTree() {
+    if (christmasTreeJoining || christmasTreeMembers.some((member) => member.user_id === profile?.user_id)) return;
+    setChristmasTreeJoining(true);
+    setChristmasTreeError("");
+    try {
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!authData.user) throw new Error("Please sign in again before joining the tree.");
+      const { error: insertError } = await supabase
+        .from("anizoni_christmas_tree_members")
+        .insert({ user_id: authData.user.id });
+      if (insertError && insertError.code !== "23505") throw insertError;
+      await loadChristmasTreeMembers();
+    } catch (err) {
+      console.error("Christmas tree join error:", err);
+      setChristmasTreeError(err instanceof Error ? err.message : "Could not join the Christmas tree.");
+    } finally {
+      setChristmasTreeJoining(false);
     }
   }
 
@@ -2737,6 +2807,24 @@ if (insertedMessage?.id) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen, tab, monthlyVoteMonthKey]);
 
+  // Christmas tree membership is persistent in Supabase and shared between devices.
+  useEffect(() => {
+    if (screen !== "lobby" || tab !== "lobby") return;
+    void loadChristmasTreeMembers();
+    const channel = supabase
+      .channel("anizoni-christmas-tree-members")
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "anizoni_christmas_tree_members" }, () => {
+        void loadChristmasTreeMembers();
+      })
+      .subscribe();
+    const refresh = window.setInterval(() => void loadChristmasTreeMembers(), 30000);
+    return () => {
+      window.clearInterval(refresh);
+      void supabase.removeChannel(channel);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, tab]);
+
   // Admin privileges are verified by Supabase for the current authenticated user.
   useEffect(() => {
     if (screen === "lobby") {
@@ -3454,6 +3542,8 @@ if (insertedMessage?.id) {
         @keyframes az-message-in { from { opacity:0; transform:translateY(5px) scale(.99); } to { opacity:1; transform:translateY(0) scale(1); } }
         @keyframes az-snow-fall { 0% { transform:translate3d(0,-8vh,0) rotate(0deg); opacity:0; } 10% { opacity:.85; } 90% { opacity:.75; } 100% { transform:translate3d(35px,108vh,0) rotate(360deg); opacity:0; } }
         .az-snowflake { position:fixed; top:-8vh; z-index:25; pointer-events:none; color:rgba(105,195,255,.98); text-shadow:0 0 9px rgba(56,189,248,.95),0 0 18px rgba(37,99,235,.65); animation:az-snow-fall linear infinite; user-select:none; }
+        @keyframes az-christmas-snow-fall { 0% { transform:translate3d(0,-8vh,0) rotate(0deg); opacity:0; } 12% { opacity:.85; } 90% { opacity:.7; } 100% { transform:translate3d(24px,108vh,0) rotate(300deg); opacity:0; } }
+        .az-christmas-snow { position:absolute; top:-8vh; pointer-events:none; color:rgba(225,244,255,.95); text-shadow:0 0 8px rgba(147,197,253,.85),0 0 15px rgba(56,189,248,.55); animation:az-christmas-snow-fall linear infinite; user-select:none; }
         @media (prefers-reduced-motion: reduce) { .az-snowflake { animation:none; display:none; } }
         .az-theme-root[data-az-theme="dark"] { background:#11131d; color:#f4f5fb; }
         .az-theme-root[data-az-theme="light"] { background:#f4f6fb; color:#20243a; }
@@ -3485,159 +3575,85 @@ if (insertedMessage?.id) {
       `}</style>
       <div className={`relative z-10 mx-auto ${tab === "chat" || tab === "global" || tab === "watch" ? "w-full max-w-none px-0" : "max-w-7xl px-6 sm:px-8"}`}>
         {(tab === "lobby" || tab === "leaderboard") && <header className="flex items-center justify-between gap-4 py-5">
-          <div className="flex min-w-0 items-center gap-3">
-            <button type="button" onClick={() => {
-              setDisplayName(profile?.display_name || username); setBio(profile?.bio || "");
-              setProfileError(""); setProfileMenuOpen(true); setEditingProfile(false);
-            }} aria-label="Open your profile" className="relative h-12 w-12 shrink-0 overflow-visible rounded-full border-2 border-[#7771a8] bg-[#272a3a] shadow-lg">
-              <span className="block h-full w-full overflow-hidden rounded-full">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/anizoni-logo.webp" alt="Anizoni" className="h-full w-full bg-white object-contain p-1" />}</span>
-              {isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full border border-amber-200 bg-[#392b08] text-[11px] text-amber-200 shadow-[0_0_14px_4px_rgba(251,191,36,.55)]">♛</span>}
-            </button>
-{tab !== "lobby" &&             <button type="button" onClick={() => {
-              setFriendSearchOpen(true); setFriendSearchTerm(""); setFriendSearchResults([]);
-              setFriendError(""); setFriendNotice("");
-            }} aria-label="Search friends" title="Search friends" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#41445b] bg-[#202333] text-xl text-white hover:bg-[#30354b]">⌕</button>}
-            <div className="min-w-0">
-              <p className="truncate text-sm font-black text-white">{profile?.display_name || username}</p>
-              <p className="text-xs text-[#a5a8bd]">{formatLastSeen(profile?.last_seen_at ?? null)}</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="relative">
-              <button type="button" onClick={() => setThemeMenuOpen((open) => !open)} aria-label="Choose theme" title="Choose theme" className="rounded-xl border border-[#41445b] bg-[#202333] px-3 py-2 text-sm font-bold text-white hover:bg-[#30354b]">🎨</button>
-              {themeMenuOpen && <div className="fixed right-3 top-20 z-[110] max-h-[min(70dvh,34rem)] w-64 overflow-y-auto rounded-2xl border border-[#414760] bg-[#1b1f2e] p-3 text-white shadow-2xl">
-                <p className="px-2 pb-2 text-xs font-black uppercase tracking-wider text-[#aeb7d5]">Your theme</p>
-                {ANIME_THEMES.map((item) => <button key={item.id} type="button" onClick={() => void savePersonalTheme(item.id)} disabled={themeSaving} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm hover:bg-[#30364c] ${theme === item.id ? "bg-[#30364c]" : ""}`}><span>{item.emoji}</span><span className="flex-1">{item.label}</span>{theme === item.id && <span>✓</span>}</button>)}
-                
-        
-                {themeMessage && <p className="mt-2 rounded-lg bg-black/20 p-2 text-[11px] text-[#cbd5e1]">{themeMessage}</p>}
-                <p className="mt-2 text-[10px] leading-4 text-[#929ab8]">Your theme is personal and does not change anyone else’s Anizoni.</p>
-              </div>}
-            </div>
-            <button type="button" onClick={() => void logOut()} disabled={loading} className="rounded-xl border border-[#41445b] bg-[#202333] px-3 py-2 text-xs font-bold text-[#d8daea] hover:bg-[#30354b] disabled:opacity-50">{loading ? "…" : "Log out"}</button>
-          </div>
+          <button type="button" onClick={() => {
+            setDisplayName(profile?.display_name || username); setBio(profile?.bio || "");
+            setProfileError(""); setProfileMenuOpen(true); setEditingProfile(false);
+          }} aria-label="Open your profile" className="relative h-12 w-12 shrink-0 overflow-visible rounded-full border-2 border-[#7771a8] bg-[#272a3a] shadow-lg">
+            <span className="block h-full w-full overflow-hidden rounded-full">{profile?.avatar_url ? <img src={profile.avatar_url} alt="Your profile" className="h-full w-full object-cover" /> : <img src="/anizoni-logo.webp" alt="Anizoni" className="h-full w-full bg-white object-contain p-1" />}</span>
+            {isShadowMonarch && <span title="Shadow Monarch" className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full border border-amber-200 bg-[#392b08] text-[11px] text-amber-200 shadow-[0_0_14px_4px_rgba(251,191,36,.55)]">♛</span>}
+          </button>
+          <button type="button" onClick={() => void logOut()} disabled={loading} className="rounded-xl border border-[#41445b] bg-[#202333] px-3 py-2 text-xs font-bold text-[#d8daea] hover:bg-[#30354b] disabled:opacity-50">{loading ? "…" : "Log out"}</button>
         </header>}
-        {(tab === "lobby" || tab === "leaderboard") && !appInstalled && <div className="pb-3">
+        {tab === "leaderboard" && !appInstalled && <div className="pb-3">
           <button type="button" onClick={() => void installAnimeZone()} className="flex w-full items-center justify-center gap-2 rounded-xl border border-violet-300/20 bg-violet-500/10 px-4 py-3 text-xs font-black text-violet-100 transition hover:bg-violet-500/20">⬇ Install Anizoni</button>
           {installMessage && <p role="status" className="mt-2 text-center text-[11px] text-violet-200/70">{installMessage}</p>}
         </div>}
 
         {tab === "lobby" ? (
-          <section className={`mx-auto w-full max-w-5xl space-y-6 pb-8 ${isPreLaunch ? "min-h-[calc(100dvh-190px)]" : ""}`}>
-            {isPreLaunch ? <div className="flex min-h-[calc(100dvh-210px)] flex-col items-center justify-center overflow-hidden rounded-3xl border border-sky-300/15 bg-[radial-gradient(ellipse_at_center,rgba(13,45,78,.42),#02040a_70%)] px-5 py-12 text-center shadow-[0_25px_90px_rgba(0,0,0,.65)]">
-              <p className="text-[10px] font-black tracking-[.55em] text-sky-300/65">ANIZONI · SYSTEM UPDATE</p>
-              <div className="my-8 flex h-24 w-24 items-center justify-center rounded-full border border-sky-300/20 bg-sky-400/[.06] text-5xl shadow-[0_0_70px_rgba(14,165,233,.16)]">🌑</div>
-              <p className="text-xs font-black tracking-[.28em] text-violet-200/70">15 VOTES FOR SOLO LEVELING</p>
-              <h1 className="mt-4 text-4xl font-black tracking-tight text-white sm:text-6xl">UPDATE 2</h1>
-              <p className="mt-3 max-w-md text-sm leading-6 text-slate-400">The Shadow Monarch is approaching. Anizoni is preparing something new.</p>
-              <div className="mt-9 grid grid-cols-4 gap-2 sm:gap-4">
-                {[{label:"DAYS",value:rolloutDays},{label:"HOURS",value:rolloutHours},{label:"MINUTES",value:rolloutMinutes},{label:"SECONDS",value:rolloutSeconds}].map((item) => <div key={item.label} className="min-w-0 rounded-2xl border border-sky-300/15 bg-[#080f1c]/90 px-3 py-4 sm:min-w-20 sm:px-5"><p className="text-2xl font-black tabular-nums text-sky-100 sm:text-4xl">{String(item.value).padStart(2,"0")}</p><p className="mt-1 text-[8px] font-black tracking-[.2em] text-sky-300/50">{item.label}</p></div>)}
-              </div>
-              <p className="mt-8 text-[10px] font-bold tracking-[.2em] text-slate-600">ARISE OF THE SHADOW MONARCH · 1 DECEMBER · 00:00 SAST</p>
-            </div> : <>
-            <div className="relative overflow-hidden rounded-2xl border border-sky-300/20 bg-gradient-to-r from-[#08172a] via-[#101b34] to-[#08111f] px-5 py-4 text-center shadow-[0_0_35px_rgba(14,165,233,.12)]"><p className="text-[9px] font-black tracking-[.35em] text-sky-300/65">ANIZONI · UPDATE 2</p><h2 className="mt-1 text-xl font-black tracking-wide text-white sm:text-2xl">ARISE OF THE SHADOW MONARCH</h2><p className="mt-1 text-[10px] text-sky-100/55">The new era begins now.</p></div>
-            <div className="relative overflow-hidden rounded-3xl border border-sky-300/15 bg-gradient-to-br from-[#101b31] via-[#0a1222] to-black p-5 shadow-[0_18px_65px_rgba(0,0,0,.45)] sm:p-7">
-              <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-sky-500/10 blur-3xl" />
-              <p className="relative text-[9px] font-black tracking-[.45em] text-sky-300/70">ANIZONI · COMMUNITY HUB</p>
-              <h1 className="relative mt-2 text-3xl font-black tracking-tight text-white sm:text-4xl">Welcome back, <span className="text-sky-300">{profile?.display_name || username}</span></h1>
-              <p className="relative mt-2 max-w-xl text-sm leading-6 text-slate-400">Your home for anime, community votes, announcements and the next big theme.</p>
-              <div className="relative mt-6 grid grid-cols-2 gap-3">
-                <div className="rounded-2xl border border-white/10 bg-white/[.045] p-4"><p className="text-[9px] font-black tracking-[.22em] text-slate-400">TOTAL VISITS</p><p className="mt-2 text-2xl font-black tabular-nums text-white sm:text-3xl">{siteVisits.toLocaleString()}</p><p className="mt-1 text-[10px] text-slate-500">All-time Anizoni visits</p></div>
-                <button type="button" onClick={() => { setActivePeopleOpen(true); void loadActivePeople(); }} className="rounded-2xl border border-emerald-300/20 bg-emerald-400/[.07] p-4 text-left transition hover:border-emerald-300/40 hover:bg-emerald-400/[.12]"><div className="flex items-center justify-between gap-2"><p className="text-[9px] font-black tracking-[.22em] text-emerald-200/80">ACTIVE PEOPLE</p><span className="flex h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,.8)]" /></div><p className="mt-2 text-2xl font-black tabular-nums text-white sm:text-3xl">{onlineNow.toLocaleString()}</p><p className="mt-1 text-[10px] text-emerald-100/50">Tap to see who's online · ↗</p></button>
-              </div>
-            </div>
+          <section className="mx-auto flex min-h-[calc(100dvh-190px)] w-full max-w-5xl flex-col items-center px-2 pb-8 pt-2 text-center sm:px-6">
+            <a href="https://discord.gg/k9UwM5Dde" target="_blank" rel="noreferrer" className="mb-6 inline-flex items-center gap-2 rounded-full border border-indigo-300/30 bg-indigo-500/10 px-5 py-3 text-sm font-black text-indigo-100 shadow-[0_0_25px_rgba(99,102,241,.18)] transition hover:border-indigo-200/60 hover:bg-indigo-500/20">
+              <span aria-hidden="true">💬</span> Join our Discord server <span aria-hidden="true">↗</span>
+            </a>
 
-            <section className="overflow-hidden rounded-3xl border border-violet-300/15 bg-[#0b1020] shadow-[0_16px_50px_rgba(0,0,0,.3)]">
-              <div className="border-b border-white/[.07] bg-gradient-to-r from-violet-500/10 to-sky-500/10 px-4 py-4 sm:px-6"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-[9px] font-black tracking-[.35em] text-violet-200/60">COMMUNITY VOTE</p><h2 className="mt-1 text-xl font-black text-white sm:text-2xl">Monthly Anime Choice</h2><p className="mt-1 text-xs text-slate-400">Choose the next community theme · {monthlyVoteMonthLabel}</p></div><div className="rounded-xl border border-sky-300/25 bg-sky-300/10 px-3 py-2 text-right"><p className="text-[8px] font-black tracking-[.2em] text-sky-200/60">CURRENT THEME</p><p className="mt-1 text-xs font-black text-sky-100">SOLO LEVELING</p><p className="text-[9px] text-sky-200/60">DECEMBER</p></div></div></div>
-              {monthlyVoteError && <p role="alert" className="mx-4 mt-3 rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-200 sm:mx-6">{monthlyVoteError}</p>}
-              <div className="max-h-[490px] overflow-y-auto overscroll-contain p-3 sm:p-5"><div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {monthlyAnimeOptions.map((animeName) => {
-                  const vote = monthlyVotes.find((item) => item.anime_name === animeName);
-                  const isCurrent = animeName === "Solo Leveling";
-                  return <div key={animeName} className={`flex min-w-0 items-center gap-3 rounded-2xl border p-2.5 ${isCurrent ? "border-sky-300/35 bg-sky-400/[.08]" : vote?.my_vote ? "border-violet-300/40 bg-violet-400/[.08]" : "border-white/[.07] bg-white/[.025]"}`}>
-                    <div className="h-14 w-11 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-[#202a40]">{animeCovers[animeName] ? <img src={animeCovers[animeName]} alt={`${animeName} cover`} className="h-full w-full object-cover" loading="lazy" /> : <div className="flex h-full w-full items-center justify-center text-xs font-black text-slate-400">{animeName.split(/\s+/).slice(0,2).map((word) => word[0]).join("")}</div>}</div>
-                    <div className="min-w-0 flex-1"><p className="truncate text-xs font-black text-white sm:text-sm">{animeName}</p><p className={`mt-1 text-[9px] font-bold tracking-wide ${isCurrent ? "text-sky-200" : "text-slate-500"}`}>{isCurrent ? "✦ CURRENT DECEMBER THEME" : `${vote?.votes ?? 0} VOTE${vote?.votes === 1 ? "" : "S"}`}</p></div>
-                    <button type="button" onClick={() => void castMonthlyAnimeVote(animeName)} disabled={isCurrent || monthlyVoteLoading} className={`shrink-0 rounded-xl px-3 py-2 text-[10px] font-black transition disabled:cursor-not-allowed disabled:opacity-60 ${isCurrent ? "border border-sky-300/20 bg-sky-300/10 text-sky-200" : vote?.my_vote ? "bg-violet-500/20 text-violet-100" : "bg-white/[.07] text-slate-200 hover:bg-violet-500/20"}`}>{isCurrent ? "CURRENT" : vote?.my_vote ? "VOTED ✓" : "VOTE"}</button>
-                  </div>;
-                })}
-              </div></div>
-              <p className="border-t border-white/[.06] px-4 py-3 text-[10px] leading-5 text-slate-500 sm:px-6">One vote per account. You can change your vote until the monthly choice closes. Solo Leveling is already locked in as December's theme.</p>
-            </section>
+            <div className="relative w-full max-w-3xl overflow-hidden rounded-[2rem] border border-emerald-200/10 bg-[radial-gradient(ellipse_at_50%_25%,rgba(20,83,45,.32),rgba(3,8,14,.96)_68%)] px-3 pb-8 pt-5 shadow-[0_25px_90px_rgba(0,0,0,.55)] sm:px-8">
+              <div aria-hidden="true" className="pointer-events-none absolute -left-20 top-10 h-56 w-56 rounded-full bg-emerald-500/10 blur-3xl" />
+              <div aria-hidden="true" className="pointer-events-none absolute -right-20 bottom-0 h-64 w-64 rounded-full bg-red-500/10 blur-3xl" />
+              <p className="relative text-[9px] font-black tracking-[.5em] text-emerald-200/60">ANIZONI COMMUNITY CHRISTMAS</p>
+              <h1 className="relative mt-2 text-3xl font-black tracking-tight text-white sm:text-5xl">The Christmas Tree</h1>
+              <p className="relative mt-2 text-xs text-emerald-100/60 sm:text-sm">A place for every member of Anizoni.</p>
 
-            <section className="overflow-hidden rounded-3xl border border-amber-300/15 bg-[#10131f] shadow-[0_16px_50px_rgba(0,0,0,.28)]">
-              <div className="flex items-center justify-between gap-3 border-b border-white/[.07] px-4 py-4 sm:px-6"><div><p className="text-[9px] font-black tracking-[.35em] text-amber-200/55">OFFICIAL UPDATES</p><h2 className="mt-1 text-xl font-black text-white">Admin Announcements</h2></div><span className="rounded-lg border border-amber-300/20 bg-amber-300/[.07] px-2.5 py-1 text-[9px] font-black tracking-wider text-amber-100">SYSTEM</span></div>
-              {isAdmin && <form onSubmit={(event) => { event.preventDefault(); void postAnnouncement(); }} className="border-b border-white/[.07] bg-amber-300/[.035] p-4 sm:p-5"><label htmlFor="lobby-announcement" className="mb-2 block text-[10px] font-black uppercase tracking-wider text-amber-100/70">Admin · Post an announcement</label><textarea id="lobby-announcement" value={announcementDraft} onChange={(event) => setAnnouncementDraft(event.target.value)} maxLength={1000} rows={3} placeholder="Share an official Anizoni update…" className="w-full resize-y rounded-xl border border-amber-200/15 bg-black/30 px-3 py-3 text-sm text-white outline-none placeholder:text-slate-600 focus:border-amber-200/40"/><div className="mt-2 flex items-center justify-between gap-3">{announcementError && <p role="alert" className="text-xs text-rose-300">{announcementError}</p>}<button type="submit" disabled={!announcementDraft.trim() || announcementSending} className="ml-auto rounded-xl bg-amber-300 px-4 py-2.5 text-xs font-black text-[#17120a] disabled:opacity-50">{announcementSending ? "Publishing…" : "Publish announcement"}</button></div></form>}
-              <div className="divide-y divide-white/[.06]">{announcements.length === 0 ? <p className="px-5 py-10 text-center text-xs text-slate-500">No announcements yet. Official updates will appear here.</p> : announcements.map((item) => <article key={item.id} className="flex items-start gap-3 p-4 sm:px-6"><div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-amber-200/25 bg-[#24283a] text-sm font-black text-amber-100">{item.admin_avatar_url ? <img src={item.admin_avatar_url} alt={`${item.admin_username || "Admin"}'s profile`} className="h-full w-full object-cover" /> : (item.admin_display_name || item.admin_username || "A").charAt(0).toUpperCase()}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="text-xs font-black text-amber-100">{item.admin_display_name || item.admin_username || "Anizoni Admin"}</p><span className="rounded-md bg-amber-300/10 px-1.5 py-0.5 text-[8px] font-black text-amber-200">ADMIN</span><time className="text-[9px] text-slate-600">{new Date(item.created_at).toLocaleString()}</time></div><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-200">{item.message}</p></div></article>)}</div>
-            </section>
-
-            <section className="overflow-hidden rounded-3xl border border-emerald-300/15 bg-[#0e1720] shadow-[0_16px_50px_rgba(0,0,0,.28)]">
-              <div className="border-b border-white/[.07] px-4 py-4 sm:px-6"><p className="text-[9px] font-black tracking-[.35em] text-emerald-200/55">COMMUNITY VOICE</p><h2 className="mt-1 text-xl font-black text-white">People's Suggestions</h2><p className="mt-1 text-xs text-slate-400">Share ideas for anime themes and Anizoni improvements.</p></div>
-              <form onSubmit={(event) => { event.preventDefault(); void postSuggestion(); }} className="border-b border-white/[.07] p-4 sm:p-5"><textarea value={suggestionText} onChange={(event) => setSuggestionText(event.target.value)} maxLength={300} rows={2} placeholder="Suggest an anime, event or feature…" className="w-full resize-y rounded-xl border border-emerald-200/15 bg-black/25 px-3 py-3 text-sm text-white outline-none placeholder:text-slate-600 focus:border-emerald-200/40"/><div className="mt-2 flex items-center justify-between gap-3"><p className="text-[9px] text-slate-600">{suggestionText.length}/300</p><button type="submit" disabled={!suggestionText.trim() || postingSuggestion} className="rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-black text-[#04130c] disabled:opacity-50">{postingSuggestion ? "Posting…" : "Post suggestion"}</button></div>{suggestionError && <p role="alert" className="mt-2 text-xs text-rose-300">{suggestionError}</p>}</form>
-              {suggestionsLoading && suggestions.length === 0 ? <p className="px-5 py-8 text-center text-xs text-slate-500">Loading community suggestions…</p> : suggestions.length === 0 ? <p className="px-5 py-8 text-center text-xs text-slate-500">No suggestions yet. Be the first to share one.</p> : <div className="divide-y divide-white/[.06]">{suggestions.map((item) => <article key={item.id} className="flex items-start gap-3 p-4 sm:px-6"><div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/10 bg-[#24283a] text-xs font-black text-white">{item.avatar_url ? <img src={item.avatar_url} alt={`${item.username}'s profile`} className="h-full w-full object-cover" /> : item.username.charAt(0).toUpperCase()}</div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="text-xs font-black text-white">@{item.username}</p><time className="text-[9px] text-slate-600">{new Date(item.created_at).toLocaleString()}</time>{isAdmin && <button type="button" onClick={() => void deleteSuggestion(item.id)} disabled={deletingSuggestionId === item.id} className="ml-auto text-[9px] font-black text-rose-300">{deletingSuggestionId === item.id ? "Deleting…" : "Delete"}</button>}</div><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-200">{item.content}</p><div className="mt-3 flex items-center gap-2"><button type="button" onClick={() => void voteOnSuggestion(item.id, 1)} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-black ${item.myVote === 1 ? "bg-emerald-400/20 text-emerald-200" : "bg-white/[.06] text-slate-400 hover:text-emerald-200"}`}>▲ {item.likes}</button><button type="button" onClick={() => void voteOnSuggestion(item.id, -1)} className={`rounded-lg px-2.5 py-1.5 text-[10px] font-black ${item.myVote === -1 ? "bg-rose-400/20 text-rose-200" : "bg-white/[.06] text-slate-400 hover:text-rose-200"}`}>▼ {item.dislikes}</button></div></div></article>)}</div>}
-            </section>
-            </>}
-          </section>
-        ) : tab === "chat" ? (
-          <section className={`fixed inset-0 z-[140] mx-auto flex min-h-0 w-full max-w-[1800px] flex-col overflow-hidden bg-[#05070d] ${activeWatchRoom ? "" : "bottom-[76px]"} md:static md:mb-6 md:h-[calc(100dvh-90px)] md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl`}>
-            {!selectedChatFriend && <header className="flex shrink-0 items-center justify-between gap-4 border-b border-[#303449] bg-[#171a27] px-4 py-4 sm:px-6 md:rounded-t-3xl">
-              <div className="min-w-0"><h1 className="text-2xl font-black text-white sm:text-3xl">Anizoni</h1><p className="text-sm text-[#a5abc2]">Friends & private messages</p></div>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => setFriendRequestsOpen(true)} aria-label="Friend requests" title="Friend requests" className="relative flex h-11 w-11 items-center justify-center rounded-2xl border border-[#414760] bg-[#252a3d] text-xl text-white transition hover:border-violet-400">👤{incomingRequests.length > 0 && <span className="absolute -right-1.5 -top-1.5 min-w-5 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-black text-white">{incomingRequests.length > 99 ? "99+" : incomingRequests.length}</span>}</button>
-                <button type="button" onClick={() => { setFriendSearchOpen(true); setFriendSearchTerm(""); setFriendSearchResults([]); setFriendError(""); }} aria-label="Search people" title="Search people" className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[#414760] bg-[#252a3d] text-2xl text-white transition hover:border-violet-400">⌕</button>
-              </div>
-            </header>}
-            <div className="grid min-h-0 flex-1 gap-3 overflow-hidden p-2 sm:p-3 lg:grid-cols-[minmax(290px,370px)_minmax(0,1fr)]">
-              <aside className={`${selectedChatFriendId ? "hidden lg:flex" : "flex"} min-h-0 flex-col overflow-hidden rounded-[1.6rem] border border-[#34384d] bg-[#171a27] shadow-lg`}>
-                <div className="flex shrink-0 items-center justify-between border-b border-[#303449] px-5 py-5"><div><h2 className="text-xl font-black text-white">People</h2><p className="mt-1 text-xs text-[#929bb8]">{friends.length} friends</p></div><div className="flex items-center gap-2"><button type="button" onClick={() => setThemeMenuOpen((open) => !open)} aria-label="Choose theme" title="Choose theme" className="rounded-xl border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm text-white">🎨</button><button type="button" onClick={() => { void loadFriendData(); void loadUnreadMessages(); }} disabled={friendsLoading} aria-label="Refresh friends" className="rounded-xl border border-[#414760] bg-[#252a3d] px-3 py-2 text-sm font-bold text-[#c5b9ff]">{friendsLoading ? "…" : "↻"}</button></div></div>
-                <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-3">
-                  {friendsLoading && friends.length === 0 ? <p className="p-5 text-sm text-[#858da8]">Loading friends…</p> : friends.length === 0 ? <div className="p-7 text-center"><p className="text-3xl">👥</p><p className="mt-3 font-bold text-white">No friends yet</p><p className="mt-2 text-sm leading-6 text-[#858da8]">Find people in Anizoni to start chatting.</p><button type="button" onClick={() => setFriendSearchOpen(true)} className="mt-4 rounded-xl bg-[#8055d6] px-4 py-2 text-sm font-bold text-white">Find friends</button></div> : friends.map((friend) => {
-                    const unread = unreadByFriend[friend.user_id] || friend.unread_count || 0;
-                    const online = Boolean(friend.last_seen_at && Date.now() - new Date(friend.last_seen_at).getTime() < 90_000);
-                    return <button type="button" key={friend.user_id} onClick={() => openDirectMessage(friend.user_id)} className={`flex w-full items-center gap-3 rounded-2xl p-3 text-left transition hover:bg-[#252a3d] ${selectedChatFriendId === friend.user_id ? "bg-[#292b46] ring-1 ring-violet-400/30" : ""}`}>
-                      <span className="relative h-14 w-14 shrink-0 overflow-visible rounded-full bg-[#252a3d] ring-1 ring-white/10">{friend.avatar_url ? <img src={friend.avatar_url} alt="" className="h-full w-full rounded-full object-cover" /> : <span className="flex h-full w-full items-center justify-center rounded-full text-lg font-black text-[#b9a9ff]">{friend.display_name?.charAt(0)?.toUpperCase() || "?"}</span>}
-                        <span className={`absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-[3px] border-[#171a27] ${online ? "bg-emerald-400" : "bg-slate-500"}`} />
-                        {unread > 0 && <span className="absolute -right-2 -top-2 flex h-6 min-w-6 items-center justify-center rounded-full border-2 border-[#171a27] bg-rose-600 px-1.5 text-[10px] font-black text-white shadow-lg">{unread > 4 ? "+4" : unread}</span>}
-                      </span>
-                      <span className="min-w-0 flex-1"><span className="block truncate font-bold text-white">{friend.display_name || friend.username}</span><span className="mt-1 block truncate text-xs text-[#929bb8]">{unread > 0 ? `${unread > 4 ? "+4" : unread} new message${unread === 1 ? "" : "s"}` : getActivityLabel(friend.last_seen_at)}</span></span>
-                      {unread > 0 && <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" />}
-                    </button>;
-                  })}
+              <div className="relative mx-auto mt-7 flex w-full max-w-[34rem] flex-col items-center">
+                <div className="relative z-10 mb-1 flex h-[4.6rem] w-[4.6rem] items-center justify-center rounded-full border border-amber-200/60 bg-amber-300/10 text-4xl text-amber-200 shadow-[0_0_18px_6px_rgba(250,204,21,.22),0_0_55px_rgba(250,204,21,.25)]" title="Leaderboard first place star">⭐</div>
+                <div className="relative -mt-1 flex w-full flex-col items-center">
+                  {(() => {
+                    const rows = [1, 3, 5, 7, 9, 11];
+                    let capacity = rows.reduce((total, slots) => total + slots, 0);
+                    while (capacity < christmasTreeMembers.length) {
+                      const nextSlots = Math.min(15, rows[rows.length - 1] + 2);
+                      rows.push(nextSlots);
+                      capacity += nextSlots;
+                    }
+                    let offset = 0;
+                    return rows.map((slots, rowIndex) => {
+                      const rowMembers = christmasTreeMembers.slice(offset, offset + slots);
+                      offset += slots;
+                      return <div key={rowIndex} className="relative flex h-[4.25rem] items-center justify-center gap-2 sm:h-[4.8rem] sm:gap-3" style={{ width: `${Math.min(48 + rowIndex * 10, 100)}%` }}>
+                        <div aria-hidden="true" className="absolute inset-x-0 top-0 bottom-0 rounded-[45%_45%_18%_18%] border-x border-t border-emerald-200/10 bg-gradient-to-b from-emerald-500/35 via-emerald-700/35 to-emerald-950/50 shadow-[inset_0_0_25px_rgba(16,185,129,.12)]" />
+                        {Array.from({ length: slots }, (_, slotIndex) => {
+                          const member = rowMembers[slotIndex];
+                          return <div key={member?.user_id || `empty-${rowIndex}-${slotIndex}`} className="relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 border-amber-200/80 bg-gradient-to-br from-red-500 to-rose-900 p-[2px] shadow-[0_0_13px_rgba(248,113,113,.35)] sm:h-11 sm:w-11" title={member?.display_name || "Christmas ornament"}>
+                            {member ? member.avatar_url ? <img src={member.avatar_url} alt={`${member.display_name}'s ornament`} className="h-full w-full rounded-full object-cover" /> : <span className="flex h-full w-full items-center justify-center rounded-full bg-[#172b25] text-sm font-black text-white">{member.display_name.charAt(0).toUpperCase()}</span> : <span className="h-2 w-2 rounded-full bg-amber-100/80 shadow-[0_0_8px_rgba(253,230,138,.9)]" />}
+                          </div>;
+                        })}
+                      </div>;
+                    });
+                  })()}
+                  <div className="relative h-14 w-16 rounded-b-xl border-x-4 border-[#8b5a32] bg-gradient-to-r from-[#5b351f] via-[#a56b3c] to-[#5b351f] shadow-lg" />
                 </div>
-              </aside>
-              <section className={`${selectedChatFriendId ? "flex" : "hidden lg:flex"} relative min-h-0 min-w-0 flex-col overflow-hidden rounded-[1.6rem] border border-[#34384d] bg-[#171a27] shadow-lg`}>
-                {selectedChatFriend ? <>
-                  <header className="relative z-20 flex shrink-0 items-center gap-3 border-b border-[#303449] bg-[#171a27] px-3 py-3 sm:px-5">
-                    <button type="button" onClick={() => { setSelectedChatFriendId(""); setChatMenuOpen(false); }} aria-label="Back to friends" className="rounded-xl bg-[#252a3d] px-3 py-2 text-sm font-bold text-white lg:hidden">←</button>
-                    <button type="button" onClick={() => openFriendProfile(selectedChatFriend)} className="relative h-11 w-11 shrink-0 overflow-hidden rounded-full bg-[#252a3d] ring-1 ring-white/10">{selectedChatFriend.avatar_url ? <img src={selectedChatFriend.avatar_url} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center font-black text-[#b9a9ff]">{selectedChatFriend.display_name?.charAt(0)?.toUpperCase() || "?"}</span>}<span className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[#171a27] ${selectedChatFriend.last_seen_at && Date.now() - new Date(selectedChatFriend.last_seen_at).getTime() < 90_000 ? "bg-emerald-400" : "bg-slate-500"}`} /></button>
-                    <button type="button" onClick={() => openFriendProfile(selectedChatFriend)} className="min-w-0 flex-1 text-left"><span className="block truncate font-black text-white">{selectedChatFriend.display_name || selectedChatFriend.username}</span><span className="block truncate text-xs text-[#929bb8]">@{selectedChatFriend.username} · {getActivityLabel(selectedChatFriend.last_seen_at)}</span></button>
-                    <button type="button" onClick={() => void startDmVoiceCall()} disabled={dmCallOpen} aria-label={dmCallOpen ? "Voice call active" : "Start voice call"} title={dmCallOpen ? "Voice call active" : "Voice call"} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-300/20 bg-emerald-500/10 text-xl text-emerald-200 transition hover:bg-emerald-500/20 disabled:opacity-50">📞</button>
-                    <div className="relative"><button type="button" onClick={() => setChatMenuOpen((open) => !open)} aria-label="Conversation options" className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#414760] bg-[#252a3d] text-xl text-white">⋮</button>
-                      {chatMenuOpen && <div className="absolute right-0 top-12 z-50 w-48 overflow-hidden rounded-xl border border-[#414760] bg-[#202437] p-1 shadow-2xl"><button type="button" onClick={() => openFriendProfile(selectedChatFriend)} className="w-full rounded-lg px-3 py-3 text-left text-sm font-semibold text-white hover:bg-[#343953]">View Profile</button><button type="button" onClick={() => void removeChatFriend()} disabled={friendActionLoading === selectedChatFriend.user_id} className="w-full rounded-lg px-3 py-3 text-left text-sm font-semibold text-rose-300 hover:bg-rose-500/10">{friendActionLoading === selectedChatFriend.user_id ? "Removing…" : "Remove Friend"}</button></div>}
-                    </div>
-                  </header>
-                  {dmCallError && <p role="status" className="shrink-0 border-b border-amber-300/20 bg-amber-500/10 px-4 py-2 text-xs text-amber-100">{dmCallError}</p>}
-                  {incomingDmCall && !dmCallOpen && <div className="flex shrink-0 items-center gap-3 border-b border-emerald-300/20 bg-emerald-500/10 px-4 py-3"><span className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500/20">☎</span><div className="min-w-0 flex-1"><p className="text-sm font-black text-white">Incoming voice call</p><p className="truncate text-xs text-emerald-100/70">{incomingDmCall.displayName} is calling you</p></div><button type="button" onClick={() => { if (incomingDmCall) setDmCallTarget({ id: incomingDmCall.from, name: incomingDmCall.displayName }); setIncomingDmCall(null); setDmCallMinimized(false); setDmCallOpen(true); }} className="rounded-xl bg-emerald-500 px-3 py-2 text-xs font-black text-white">Accept</button><button type="button" onClick={() => { if (dmCallChannelRef.current && profile?.user_id) void dmCallChannelRef.current.send({ type: "broadcast", event: "declined", payload: { from: profile.user_id } }); setIncomingDmCall(null); }} className="rounded-xl bg-[#343953] px-3 py-2 text-xs font-bold text-white">Decline</button></div>}
-                  <div ref={chatScrollRef} className="az-dm-scroll min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-[#10121b] p-4 text-white sm:p-6">
-                    {chatMessages.length === 0 && !chatLoading && <div className="mx-auto mb-8 max-w-sm text-center"><div className="mx-auto flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border border-violet-300/30 bg-[#252a3d] text-2xl font-black text-[#b9a9ff]">{selectedChatFriend.avatar_url ? <img src={selectedChatFriend.avatar_url} alt="" className="h-full w-full object-cover" /> : (selectedChatFriend.display_name || selectedChatFriend.username).charAt(0).toUpperCase()}</div><p className="mt-3 font-black text-white">{selectedChatFriend.display_name || selectedChatFriend.username}</p><p className="mt-1 text-xs text-[#858da8]">This is the beginning of your conversation with @{selectedChatFriend.username}.</p></div>}
-                    {chatLoading && chatMessages.length === 0 ? <p className="text-center text-sm text-[#858da8]">Loading messages…</p> : chatMessages.map((message) => {
-                      const mine = message.sender_id !== selectedChatFriend.user_id;
-                      return <div key={message.id} className={`flex animate-[az-message-in_.18s_ease-out] ${mine ? "justify-end" : "justify-start"}`}><div className={`max-w-[86%] break-words rounded-3xl px-4 py-3 shadow-sm sm:max-w-[72%] ${mine ? "rounded-br-md bg-[#7954d8] text-white" : "rounded-bl-md border border-[#34394f] bg-[#202437] text-white"}`}>{getStickerUrl(message.content) ? <img src={getStickerUrl(message.content) || ""} alt="Sticker" className="max-h-48 max-w-full rounded-xl object-contain" /> : <p className="whitespace-pre-wrap break-words text-sm leading-6">{message.content}</p>}<p className={`mt-1 text-right text-[10px] ${mine ? "text-white/70" : "text-[#929bb8]"}`}>{new Date(message.created_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</p></div></div>;
-                    })}
-                  </div>
-                  {chatError && <p role="alert" className="shrink-0 border-t border-rose-500/20 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">{chatError}</p>}
-                  <form onSubmit={sendChatMessage} className="flex shrink-0 items-center gap-2 border-t border-[#303449] bg-[#171a27] px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:gap-3 sm:p-4">
-                    <button type="button" title="Open sticker picker" onClick={() => setStickerPickerTarget((target) => target === "dm" ? null : "dm")} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#414760] bg-[#22263a] text-xl text-white">☻</button>
-                    <input value={chatDraft} onChange={(event) => setChatDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (chatDraft.trim() && !chatSending) event.currentTarget.form?.requestSubmit(); } }} maxLength={2000} placeholder="Message…" autoComplete="off" className="h-12 min-w-0 flex-1 rounded-full border border-[#414760] bg-[#22263a] px-4 text-base text-white outline-none placeholder:text-[#858da8] focus:border-[#9b83ef]" />
-                    <button type="submit" disabled={!chatDraft.trim() || chatSending} className="h-12 shrink-0 rounded-full bg-[#8055d6] px-5 text-sm font-black text-white transition hover:bg-[#7045c5] disabled:opacity-50">{chatSending ? "…" : "Send"}</button>
-                  </form>
-                </> : <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center"><div className="flex h-20 w-20 items-center justify-center rounded-3xl border border-violet-300/20 bg-[#252a3d] text-4xl">💬</div><h2 className="mt-5 text-2xl font-black text-white">Your messages</h2><p className="mt-2 max-w-sm text-sm leading-7 text-[#858da8]">Choose a friend to open your private conversation.</p></div>}
-              </section>
+                <p className="mt-3 text-[10px] font-bold tracking-[.22em] text-emerald-100/55">{christmasTreeMembers.length.toLocaleString()} {christmasTreeMembers.length === 1 ? "MEMBER" : "MEMBERS"} ON THE TREE</p>
+              </div>
+
+              {christmasTreeLoading && <p className="mt-4 text-xs text-emerald-100/60">Loading the ornaments…</p>}
+              {christmasTreeError && <p role="alert" className="mx-auto mt-4 max-w-lg rounded-xl border border-rose-300/20 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">{christmasTreeError}</p>}
+              {christmasTreeMembers.some((member) => member.user_id === profile?.user_id) ? (
+                <div className="mx-auto mt-6 max-w-md rounded-2xl border border-emerald-200/20 bg-emerald-400/10 px-5 py-4 text-sm font-bold text-emerald-100 shadow-[0_0_25px_rgba(16,185,129,.12)]">🎄 You're part of the Anizoni Christmas Tree. Your ornament will stay until December 25.</div>
+              ) : (
+                <button type="button" onClick={() => void joinChristmasTree()} disabled={christmasTreeJoining || christmasTreeLoading} className="mt-6 rounded-full border border-emerald-200/60 bg-gradient-to-r from-emerald-500 to-green-700 px-8 py-4 text-sm font-black text-white shadow-[0_0_25px_rgba(16,185,129,.35),0_0_55px_rgba(16,185,129,.18)] transition hover:scale-[1.02] hover:shadow-[0_0_35px_rgba(16,185,129,.55)] disabled:cursor-wait disabled:opacity-60">{christmasTreeJoining ? "Joining the tree…" : "🎄 Join the Tree"}</button>
+              )}
+              <p className="mt-3 text-[10px] text-emerald-100/45">Joining is permanent for this Christmas event. There is no leave button.</p>
             </div>
+
+            {!appInstalled && <div className="mt-7 w-full max-w-md">
+              <button type="button" onClick={() => void installAnimeZone()} className="flex w-full items-center justify-center gap-2 rounded-2xl border border-sky-200/60 bg-gradient-to-r from-sky-500/20 via-cyan-400/20 to-blue-500/20 px-5 py-4 text-sm font-black text-sky-100 shadow-[0_0_18px_rgba(56,189,248,.35),0_0_45px_rgba(56,189,248,.18)] transition hover:scale-[1.02] hover:shadow-[0_0_28px_rgba(56,189,248,.55)]">⬇ Download Anizoni as extension</button>
+              {installMessage && <p role="status" className="mt-2 text-center text-[11px] text-sky-200/75">{installMessage}</p>}
+            </div>}
+            {appInstalled && <p className="mt-7 text-xs font-bold text-emerald-200/70">✓ Anizoni is installed on this device</p>}
           </section>
         ) : tab === "global" ? (
-          <section className="fixed inset-x-0 bottom-[76px] top-0 z-40 flex min-h-0 flex-col bg-[#10121b] md:static md:mx-auto md:mb-6 md:h-[calc(100dvh-90px)] md:max-w-none md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
-            <header className="flex shrink-0 items-center gap-2.5 border-b border-[#29354b] bg-[#111a2a] px-3 py-3 sm:gap-3 sm:px-5 md:rounded-t-3xl">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-300/20 bg-sky-400/10 text-xl text-sky-200">🌐</div>
+          <section className="relative fixed inset-x-0 bottom-[76px] top-0 z-40 flex min-h-0 flex-col overflow-hidden bg-[#10121b] md:static md:mx-auto md:mb-6 md:h-[calc(100dvh-90px)] md:max-w-none md:rounded-3xl md:border md:border-[#34384d] md:shadow-2xl">
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 overflow-hidden">{Array.from({ length: 42 }, (_, index) => <span key={index} className="az-christmas-snow" style={{ left: `${(index * 41) % 100}%`, fontSize: `${7 + (index % 4) * 3}px`, animationDuration: `${8 + (index % 7) * 1.4}s`, animationDelay: `${-((index * 1.3) % 15)}s`, opacity: 0.35 + (index % 4) * 0.12 }}>❄</span>)}</div>
+            <header className="relative z-30 flex shrink-0 items-center gap-2.5 border-b border-[#29354b] bg-[#111a2a] px-3 py-3 sm:gap-3 sm:px-5 md:rounded-t-3xl">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-300/20 bg-emerald-400/10 text-xl text-emerald-200">🎄</div>
               <div className="min-w-0 flex-1">
                 <p className="text-[9px] font-black tracking-[.28em] text-sky-300/70">ANIZONI</p>
                 <h1 className="truncate text-base font-black tracking-wide text-white sm:text-lg">GLOBAL</h1>
@@ -3651,7 +3667,7 @@ if (insertedMessage?.id) {
               <button type="button" onClick={() => void loadGlobalMessages()} aria-label="Refresh chat" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#34445e] bg-[#1b2940] text-sm font-bold text-sky-200">↻</button>
               <button type="button" onClick={() => void logOut()} disabled={loading} className="hidden rounded-xl border border-[#34445e] bg-[#1b2940] px-3 py-2 text-[10px] font-bold text-[#d8daea] disabled:opacity-50 sm:block">{loading ? "…" : "Log out"}</button>
             </header>
-            <div ref={globalScrollRef} style={{ backgroundImage: "linear-gradient(rgba(5,10,20,.84), rgba(5,10,20,.90)), url('/solo-leveling-global.webp')", backgroundSize: "cover", backgroundPosition: "center top", backgroundAttachment: "fixed" }} className="az-global-scroll min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain bg-[#0b1220] px-3 py-5 sm:px-6 md:px-8">
+            <div ref={globalScrollRef} style={{ backgroundImage: "linear-gradient(rgba(5,10,20,.84), rgba(5,10,20,.90)), url('/solo-leveling-global.webp')", backgroundSize: "cover", backgroundPosition: "center top", backgroundAttachment: "fixed" }} className="relative z-10 az-global-scroll min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain bg-[#0b1220] px-3 py-5 sm:px-6 md:px-8">
               <div className="mx-auto mb-5 max-w-md text-center"><p className="text-xs font-bold uppercase tracking-[.16em] text-[#9a8ab5]">Welcome to the conversation</p><p className="mt-1 text-xs text-[#aaa3b3]">Be respectful. Keep it anime-friendly.</p></div>
               {globalMentionNotice && <button type="button" onClick={() => void markMentionNotificationsRead()} className="sticky top-0 z-10 mx-auto block rounded-full border border-violet-400/30 bg-violet-500/20 px-4 py-2 text-xs font-bold text-violet-100 shadow-lg">🔔 {globalMentionNotice} · Tap to dismiss</button>}
               {globalLoading && globalMessages.length === 0 ? <p className="py-12 text-center text-sm text-[#85809d]">Loading messages…</p> : globalMessages.length === 0 ? <div className="py-16 text-center"><p className="text-4xl">💬</p><p className="mt-3 font-bold text-white">It's quiet in here</p><p className="mt-1 text-sm text-[#9993a5]">Start the first conversation.</p></div> : globalMessages.map((message) => {
@@ -4148,7 +4164,7 @@ if (insertedMessage?.id) {
             onClick={() => setTab("global")}
             className={`flex flex-col items-center gap-1 rounded-xl px-2 py-2 text-[11px] font-bold transition ${tab === "global" ? "bg-[#30334d] text-white" : "text-[#9ba2bc]"}`}
           >
-            <span className="relative text-xl">🌐{unreadMentionCount > 0 && <span className="absolute -right-4 -top-3 min-w-5 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-black leading-4 text-white">{unreadMentionCount}</span>}</span>
+            <span className="relative text-xl">🎄{unreadMentionCount > 0 && <span className="absolute -right-4 -top-3 min-w-5 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-black leading-4 text-white">{unreadMentionCount}</span>}</span>
             Global
           </button>
           {!isPreLaunch && <button
